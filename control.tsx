@@ -65,6 +65,7 @@ export function DownshiftControl(){
    {state?.conflicts.map((item,index)=><p key={`conflict-${item.threadId}-${index}`} role="alert">{item.reason}</p>)}
    <details className="bb-downshift-configuration" open={!state?.profile}><summary>Model selection</summary><DownshiftSetup onSaved={()=>void refresh()}/></details>
    <p>Original settings are preserved. Turn Downshift off to change them.</p>
+   <p>Turn Downshift off before removing the plugin; otherwise threads stay on the Downshift model.</p>
    {state?.automatic&&<p role="status">{state.automatic.message}</p>}
    <p className="bb-downshift-note">A smaller model can reduce quota use; shared subscription limits still apply.</p>
   </section>}

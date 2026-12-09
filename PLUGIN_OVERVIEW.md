@@ -4,12 +4,18 @@ Switch BB threads between model profiles you choose. Downshift supports models
 and providers available in BB with a confirmed native catalog. Choose your
 provider, main model and a smaller Downshift profile from that same provider.
 
-## Companion native build required
+## Works on stock BB
 
-Downshift is experimental and requires the included companion BB source
-integration. It has not shipped upstream. Stock BB shows a disabled control;
-the UI alone cannot provide a global execution overlay. The package contains
-an exact source patch, checksum, build guide and compatibility check.
+Downshift is experimental and needs BB 0.51.0 or newer, with no patch or
+companion build. It checks each new turn of the selected provider through BB's
+dispatch hook. A thread's first turn while ON waits briefly while Downshift
+moves it to the Downshift profile; later turns start without a hold.
+
+If the profile cannot be applied, for example because the host is offline or
+does not offer the Downshift model, the message stays queued with a reason that
+names Downshift and is released once the profile applies. BB's **Send now** runs
+a held message as requested. Two BB paths are not intercepted: the re-send of an
+edited message and compaction.
 
 ## Your models
 
@@ -21,9 +27,10 @@ machine. Each execution host separately validates the selected profile.
 
 The rabbit/turtle switch supports click, tap, swipe and keyboard controls.
 OFF follows BB’s theme; ON is orange. Active work finishes naturally. Later
-native turns use Downshift; turning it off restores each thread’s original model,
-reasoning and inherited settings. Other providers keep their settings. Native
-restore readers survive plugin removal.
+turns use Downshift; turning it off restores each thread’s original model,
+reasoning and service tier. Other providers keep their settings. Turn Downshift
+off before removing it: if it is removed while on, threads stay on the Downshift
+model until you change it by hand.
 
 ## Optional automatic activation
 
@@ -47,10 +54,10 @@ is substituted for quota. A provider with no native usage source needs one befor
 auto can work. Shared subscription limits still apply.
 
 All plugin text is English. No quota percentage widget is included. The plugin
-uses BB’s native integration, without a separate paid API service. It never
+uses BB’s public plugin APIs, without a separate paid API service. It never
 patches an installed runtime or restarts a service.
 
 Moving from the former Economy plugin requires an explicit OFF, completed
-restoration, uninstall and new Downshift install. Native journals are retained;
-settings and active state are not imported automatically. Follow the migration
+restoration, uninstall and new Downshift install. Settings and active state are not
+imported automatically. Follow the migration
 guide in the repository before changing plugin identity.

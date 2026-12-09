@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-downshift",
-  "version": "0.1.0-rc.6",
+  "version": "0.2.0-rc.1",
   "type": "module",
   "engines": {
     "bb": ">=0.51.0",
@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Downshift [Experimental]",
-    "description": "Choose your main and Downshift models from BB’s catalog. Requires the included companion native BB integration; stock BB is unsupported.",
+    "description": "Choose your main and Downshift models from BB’s catalog and switch threads between them. Requires BB 0.51.0 or newer.",
     "branding": {
       "icon": "./assets/turtle.svg",
       "experimental_icons": {

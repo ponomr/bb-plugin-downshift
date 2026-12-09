@@ -85,4 +85,10 @@ test('a journal that cannot load keeps the switch unavailable with the cause',as
  const state=h.handlers.economy_state!();assert.equal(state.available,false);assert.match(state.error,/could not load its journal: disk failed/);
  assert.match(h.notices[0]!,/could not load its journal/);await assert.rejects(h.handlers.economy_set!(operation()),(e:any)=>e.code==='conflict');
 });
+test('shipped files carry no trace of the removed native integration (R14)',async()=>{
+ const {readFile,readdir}=await import('node:fs/promises');
+ const files=(await readdir('.',{recursive:true})).filter(f=>/^(lib|compatibility|skills)\/|^[^/]+\.(ts|tsx|md|json)$/.test(f)&&!/^(package-lock|tsconfig)\.json$/.test(f)&&/\.(ts|tsx|md|json|mjs)$/.test(f));
+ assert.ok(files.includes('server.ts'));
+ for(const file of files){const text=await readFile(file,'utf8');for(const needle of ['experimental_executionPolicies','bb.execution-policy/v1','native-contract'])assert.ok(!text.includes(needle),`${file} mentions ${needle}`);}
+});
 test('package uses public SDK imports only',async()=>{const result=await experimental_scanPublicSdkOnly(process.cwd(),{allow:[/^react$/, /^react-dom$/]});assert.deepEqual(result.violations,[]);assert.deepEqual(result.privateDependencies,[]);});

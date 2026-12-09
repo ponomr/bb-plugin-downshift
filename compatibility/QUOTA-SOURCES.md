@@ -3,9 +3,8 @@
 Auto uses the existing SDK `system.usageLimits({providerId, hostId, refresh:true})`.
 BB routes it to that host's `provider.usage` maintenance command and returns a
 record keyed by the actual provider ID. This API is generic; Downshift has no
-provider-name allowlist. It does not depend on a quota display plugin. The
-existing execution-policy companion remains necessary for applying the profile;
-this release adds no new core/SDK patch.
+provider-name allowlist. It does not depend on a quota display plugin. Applying
+the profile uses stock BB plugin APIs; no core or SDK patch is needed.
 
 ## Inputs and supported sources
 
@@ -85,9 +84,9 @@ provenance and source thread options are untouched.
 
 ## Primary contracts
 
-The implementation was checked against companion BB source and current upstream
-`351cb84dc6391d3c6d16295e66578fe97232a25e`. The generic API is already present in
-the companion base; no new host protocol is required for quota observation.
+The implementation was checked against upstream BB
+`351cb84dc6391d3c6d16295e66578fe97232a25e`. The generic API is present in stock
+BB; no new host protocol is required for quota observation.
 
 - [SDK system usage method](https://github.com/get-bb/bb/blob/351cb84dc6391d3c6d16295e66578fe97232a25e/packages/sdk/src/areas/system.ts)
 - [Server host/provider routing and refresh](https://github.com/get-bb/bb/blob/351cb84dc6391d3c6d16295e66578fe97232a25e/apps/server/src/services/system/usage-limits.ts)

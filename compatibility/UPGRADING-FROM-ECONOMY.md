@@ -4,8 +4,12 @@ Downshift is the new public name and plugin ID. The Git repository is renamed;
 old immutable tags and release assets remain unchanged. This is a separate BB
 plugin identity, not an automatic storage or native-journal migration.
 
-If you have never installed Economy, install Downshift normally on the supported
-companion build and select your models explicitly.
+If you have never installed Economy, install Downshift normally on BB 0.51.0 or
+newer and select your models explicitly.
+
+Economy ran only on the companion BB build, so step 1 happens there. Once Economy
+is OFF and uninstalled, you can move to stock BB 0.51.0 or newer before installing
+Downshift.
 
 If Economy is installed:
 
@@ -35,12 +39,9 @@ settings, automatic-activation history, browser cache or active mode. The new
 installation remains unconfigured and OFF until you explicitly save a selection.
 It does not adopt the old owner or enable a mode as part of installation.
 
-Native ownership is keyed by plugin ID plus the profile declaration ID. The
-profile-ID algorithm, native protocol, request markers and restoration format
-are unchanged. Existing `economy` journals and provenance stay with their old
-owner and remain readable by the companion core. Never rename or edit those
-records, rewrite their owner, delete `execution-policies/`, or downgrade the
-companion to an older reader as a branding operation.
+Existing `economy` journals and provenance stay in the companion core with their
+old owner; Downshift on stock BB does not read them. Never rename or edit those
+records or rewrite their owner as a branding operation.
 
 The v1 RPC method names (`economy_state`, `economy_set`, `economy_configuration`,
 `economy_catalog`, `economy_configure`) and realtime event `economy-changed`

@@ -10,9 +10,6 @@ Source maps are excluded from the published archive. BB's build tool can place
 absolute development paths in a virtual Zod source-map source name. The runtime
 JavaScript and metadata are included and are checked separately.
 
-The native BB source integration is a patch to get-bb/bb, MIT. The full upstream
-license is compatibility/BB-LICENSE.txt. No installed BB runtime is bundled.
-
 ## Branding and control symbols
 
 The turtle branding and rabbit/turtle controls use Material Design Icons’
