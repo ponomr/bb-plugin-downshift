@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {AutomaticDownshift, type AutomaticRecord, type QuotaSnapshot, type ModeOperation} from './lib/automatic';
 import {nativeCapability, type NativeController} from './lib/native-contract';
 import {readNativeQuota} from './lib/quota-source';
+import {missingStockApis,unsupportedMessage} from './lib/stock-capability';
 import {downshiftStateSchema, downshiftSetSchema, unavailableDownshift, type DownshiftState} from './lib/state';
 import {catalogSchema,configurationSchema,checkSelection,type Catalog,type Configuration} from './lib/configuration';
 import {policyId,configurationId} from './lib/policy-id';
@@ -18,12 +19,13 @@ export const rpcContract=defineRpcContract({
 const missing='Requires the native bb.execution-policy/v1 capability. Stock BB is unsupported. See the package compatibility guide.';
 
 export default async function plugin(bb:BbPluginApi){
- const native=nativeCapability((bb as BbPluginApi&{experimental_executionPolicies?:unknown}).experimental_executionPolicies);
+ const absent=missingStockApis(bb),unsupported=absent.length?unsupportedMessage(absent):null;
+ const native=unsupported?null:nativeCapability((bb as BbPluginApi&{experimental_executionPolicies?:unknown}).experimental_executionPolicies);
  const stored=await bb.storage.kv.get<unknown>('configuration-v1');
  const parsed=configurationSchema.safeParse(stored);
  let configuration:Configuration|null=parsed.success?parsed.data:null;
  let controller:NativeController|null=null,unsubscribe=()=>{},automatic:AutomaticDownshift|null=null;
- let configurationError=native?'Choose your main model and a Downshift model in Downshift settings.':missing;
+ let configurationError=unsupported??(native?'Choose your main model and a Downshift model in Downshift settings.':missing);
  let latestQuota:QuotaSnapshot|null=null,quotaSignal:AbortSignal|null=null,disposed=false,reconfiguring=false,epoch=0,manualOffPending=0;
  let readingAbort=new AbortController();
  let operations:Promise<unknown>=Promise.resolve();
@@ -57,7 +59,7 @@ export default async function plugin(bb:BbPluginApi){
   }catch(error){configurationError=`Native Downshift registration failed: ${error instanceof Error?error.message.slice(0,500):'Invalid controller response.'}`;release();}
  };
  register();
- if(!native)bb.status.needsConfiguration(missing);
+ if(!native)bb.status.needsConfiguration(unsupported??missing);
  bb.onDispose(async()=>{disposed=true;const previous=automatic;release();await previous?.settled();});
  const catalog=async(providerId:string|null):Promise<Catalog>=>{
   const signal=AbortSignal.timeout(12_000);
@@ -79,7 +81,7 @@ export default async function plugin(bb:BbPluginApi){
   economy_configuration:()=>({nativeAvailable:!!native,configuration}),
   economy_catalog:input=>catalog(input.providerId),
   economy_configure:async input=>{
-   if(!native||disposed)throw new experimental_PluginRpcRefusal({code:'conflict',message:missing});
+   if(!native||disposed)throw new experimental_PluginRpcRefusal({code:'conflict',message:unsupported??missing});
    input=configurationSchema.parse(input);
    checkSelection(input,await catalog(input.providerId));
    return serialize(async()=>{
