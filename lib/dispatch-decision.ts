@@ -1,7 +1,5 @@
 import type {BbPluginApi, MessageDispatchHookContext} from '@get-bb/plugin-sdk';
-import type {Configuration} from './configuration';
-
-type Profile = Configuration['profile'];
+import {sameProfile, type Profile} from './configuration';
 import type {ThreadRecord} from './journal';
 
 type Decision = {action: 'proceed'} | {action: 'wait'; reason: string; recheckAt?: number};
@@ -25,8 +23,6 @@ export interface DispatchSnapshot {
 const recheckMs = 30_000;
 const proceed: Decision = {action: 'proceed'};
 const wait = (reason: string): Decision => ({action: 'wait', reason});
-type Execution = {model: string | null; reasoningLevel: string | null; serviceTier: string | null};
-const same = (a: Execution, b: Profile) => a.model === b.model && a.reasoningLevel === b.reasoningLevel && a.serviceTier === b.serviceTier;
 
 /** The decision table of the plan's High-Level Technical Design, top to bottom. */
 export function decide(ctx: MessageDispatchHookContext, s: DispatchSnapshot | null): {decision: Decision; drop?: string} {
@@ -35,7 +31,7 @@ export function decide(ctx: MessageDispatchHookContext, s: DispatchSnapshot | nu
   if (ctx.attempt === 'join-turn') return {decision: proceed};
   if (!s.loaded) return {decision: wait('Downshift is starting')};
   if (s.enabled) {
-    if (same(requested, s.profile)) return {decision: proceed};
+    if (sameProfile(requested, s.profile)) return {decision: proceed};
     const rewritten = ctx.queuedMessages.length > 0 && ctx.queuedMessages.every(m => s.rewritten(m.id));
     if (rewritten && requested.model === s.profile.model && requested.reasoningLevel === s.profile.reasoningLevel) return {decision: proceed};
     return {decision: wait(s.reason(threadId) ?? `Downshift is switching this thread to ${s.profile.model}`)};
@@ -43,7 +39,7 @@ export function decide(ctx: MessageDispatchHookContext, s: DispatchSnapshot | nu
   const record = s.record(threadId);
   if (!record) return {decision: proceed};
   if (record.stage === 'awaitingFirstTurn' && requested.serviceTier === record.original.serviceTier) return {decision: proceed, drop: threadId};
-  if (record.stage !== 'awaitingFirstTurn' && same(requested, record.original)) return {decision: proceed};
+  if (record.stage !== 'awaitingFirstTurn' && sameProfile(requested, record.original)) return {decision: proceed};
   return {decision: wait(s.reason(threadId) ?? "Downshift is restoring this thread's original model")};
 }
 

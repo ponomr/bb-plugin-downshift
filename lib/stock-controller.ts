@@ -1,13 +1,9 @@
-import type {BbPluginApi} from '@get-bb/plugin-sdk';
 import type {Configuration} from './configuration';
 import type {DispatchSnapshot} from './dispatch-decision';
-import type {Journal} from './journal';
+import type {Journal, SwitchOperation} from './journal';
 import {configurationId} from './policy-id';
-import {Reconciler, type Clock} from './reconciler';
+import {Reconciler, type Bb, type Clock} from './reconciler';
 import type {DownshiftState} from './state';
-
-type Bb = Pick<BbPluginApi, 'sdk' | 'events' | 'experimental_hooks' | 'pluginId'>;
-export type SwitchOperation = {enabled: boolean; expectedGeneration: number; requestId: string};
 
 /** Hook view while the journal is still loading: turns of the configured provider wait (KTD6). */
 export const startingSnapshot = (config: Configuration): DispatchSnapshot => ({
@@ -65,7 +61,6 @@ export class StockController {
     return this.status();
   }
 
-  /** Resolves when no reconciler pass is running; for tests and orderly shutdown. */
   idle() { return this.reconciler.idle(); }
 
   subscribe(changed: () => void) {

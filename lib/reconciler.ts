@@ -1,9 +1,8 @@
 import type {BbPluginApi} from '@get-bb/plugin-sdk';
-import type {Configuration} from './configuration';
+import {sameProfile, type Profile} from './configuration';
 import type {Journal, ThreadRecord} from './journal';
 
-type Profile = Configuration['profile'];
-type Bb = Pick<BbPluginApi, 'sdk' | 'events' | 'experimental_hooks' | 'pluginId'>;
+export type Bb = Pick<BbPluginApi, 'sdk' | 'events' | 'experimental_hooks' | 'pluginId'>;
 type Row = {id: string; threadId: string; model: string | null; reasoningLevel: string | null; serviceTier: string | null; groupWithNext: boolean; updatedAt: number; waitingOn?: {kind: string; pluginId?: string} | null};
 export type Issue = {threadId: string; reason: string};
 export interface Clock {
@@ -17,7 +16,6 @@ export interface ReconcilerOptions {
   providerId: string;
   profile: Profile;
   enabled(): boolean;
-  /** Generation of the current ON period. */
   generation(): number;
   changed?(): void;
   clock?: Clock;
@@ -38,7 +36,6 @@ const errorOf = (error: unknown) => {
   const e = error as {status?: number; code?: string | null; message?: string};
   return {status: e?.status ?? 0, code: e?.code ?? null, message: String(e?.message ?? error).replace(/^HTTP \d+: /, '')};
 };
-const matches = (row: Row, want: Profile) => row.model === want.model && row.reasoningLevel === want.reasoningLevel && row.serviceTier === want.serviceTier;
 class Held extends Error {
   constructor(readonly reason: string, readonly unavailable: boolean) { super(reason); }
 }
@@ -53,7 +50,7 @@ export class Reconciler {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly lastEvent = new Map<string, number>();
   private readonly reasons = new Map<string, {reason: string; unavailable: boolean}>();
-  private readonly retries = new Map<string, {cancel: () => void; failures: number; at: number}>();
+  private readonly retries = new Map<string, {cancel: () => void; failures: number}>();
   private readonly rewrittenIds = new Set<string>();
   private released = false;
 
@@ -64,7 +61,6 @@ export class Reconciler {
     this.o.bb.events.on('message.dispatched', ({entry}) => { this.rewrittenIds.delete(entry.id); });
   }
 
-  /** Hook-facing reads; memory only. */
   rewritten(queuedMessageId: string) { return this.rewrittenIds.has(queuedMessageId); }
   reason(threadId: string) { return this.reasons.get(threadId)?.reason; }
   issues(): {pending: Issue[]; unavailable: Issue[]} {
@@ -73,7 +69,6 @@ export class Reconciler {
     return {pending, unavailable};
   }
 
-  /** Re-runs every thread BB holds for this plugin, e.g. after a reload. */
   async sweep() {
     const rows = await this.o.bb.sdk.threads.queue.list({waitHolder: `plugin:${this.o.bb.pluginId}`}) as Row[];
     for (const threadId of new Set(rows.map(r => r.threadId))) void this.enqueue(threadId);
@@ -96,11 +91,12 @@ export class Reconciler {
     this.released = true;
     for (const retry of this.retries.values()) retry.cancel();
     this.retries.clear();
+    this.rewrittenIds.clear();
   }
 
   private onQueued({entry}: {entry: Row}) {
     if (this.released || entry.waitingOn?.kind !== 'plugin' || entry.waitingOn.pluginId !== this.o.bb.pluginId) return;
-    this.lastEvent.set(entry.threadId, this.clock.now());
+    this.noteEvent(entry.threadId);
     // A scheduled retry owns the thread until it fires, so a re-hold cannot start a tight failure loop.
     if (this.retries.has(entry.threadId)) return;
     void this.enqueue(entry.threadId);
@@ -137,6 +133,7 @@ export class Reconciler {
     if (fullRestore) record = await this.restore(threadId, record!);
     const rows = await this.held(threadId);
     if (!rows.length) return;
+    if (!enabled && !record) return void await this.recheck(threadId);
     const thread = await this.o.bb.sdk.threads.get({threadId});
     if (thread.providerId !== this.o.providerId) return void await this.recheck(threadId);
     let want: (row: Row) => Profile;
@@ -144,10 +141,10 @@ export class Reconciler {
       await this.remember(threadId, record, rows[0]!);
       await this.pin(threadId, this.o.profile);
       want = () => this.o.profile;
-    } else if (record) {
-      const original = record.original;
+    } else {
+      const original = record!.original;
       want = fullRestore ? () => original : row => ({model: row.model ?? original.model, reasoningLevel: row.reasoningLevel ?? original.reasoningLevel, serviceTier: original.serviceTier});
-    } else return void await this.recheck(threadId);
+    }
     await this.rewrite(threadId, want);
     await this.recheck(threadId);
   }
@@ -200,7 +197,7 @@ export class Reconciler {
       done = true;
       for (const row of await this.held(threadId)) {
         const target = want(row);
-        if (matches(row, target)) { this.rewrittenIds.add(row.id); continue; }
+        if (sameProfile(row, target)) { this.rewrittenIds.add(row.id); continue; }
         try {
           await this.o.bb.sdk.threads.queuedMessages.update({threadId, queuedMessageId: row.id, expectedUpdatedAt: row.updatedAt, ...target} as never);
           this.rewrittenIds.add(row.id);
@@ -222,7 +219,6 @@ export class Reconciler {
     }
   }
 
-  /** Ungroups the head group; returns its IDs for regrouping. */
   private async split(threadId: string): Promise<string[] | null> {
     const queue = await this.o.bb.sdk.threads.queuedMessages.list({threadId}) as Row[];
     const group: string[] = [];
@@ -245,9 +241,16 @@ export class Reconciler {
       if (since < pace) await this.clock.sleep(pace - since);
       if (this.released) return;
       await this.o.bb.experimental_hooks.recheck('message.dispatch');
-      this.lastEvent.set(threadId, this.clock.now());
+      this.noteEvent(threadId);
       if (once || !(await this.held(threadId)).length) return;
     }
+  }
+
+  /** Entries older than the pace no longer delay a recheck, so they are dropped to keep the map bounded. */
+  private noteEvent(threadId: string) {
+    const now = this.clock.now();
+    for (const [id, at] of this.lastEvent) if (now - at >= pace) this.lastEvent.delete(id);
+    this.lastEvent.set(threadId, now);
   }
 
   private settle(threadId: string, held: Held | null) {
@@ -262,7 +265,7 @@ export class Reconciler {
       retry?.cancel();
       const failures = (retry?.failures ?? -1) + 1;
       const cancel = this.clock.schedule(() => { this.retries.delete(threadId); void this.enqueue(threadId); }, backoff(failures));
-      this.retries.set(threadId, {cancel, failures, at: this.clock.now()});
+      this.retries.set(threadId, {cancel, failures});
     }
     if (before !== this.reasons.get(threadId)?.reason) this.o.changed?.();
   }

@@ -27,7 +27,8 @@ const threadSchema = z.object({
 export type SwitchRecord = z.infer<typeof switchSchema>;
 export type SwitchResult = z.infer<typeof resultSchema>;
 export type ThreadRecord = z.infer<typeof threadSchema>;
-export type SwitchInput = {enabled: boolean; expectedGeneration: number; requestId: string; configurationId: string};
+export type SwitchOperation = {enabled: boolean; expectedGeneration: number; requestId: string};
+export type SwitchInput = SwitchOperation & {configurationId: string};
 
 export class SwitchConflictError extends Error {
   readonly code = 'execution_policy_conflict';
@@ -46,10 +47,12 @@ export class Journal {
     const parsed = switchSchema.safeParse(await kv.get<unknown>(switchKey));
     const records = new Map<string, ThreadRecord>();
     const threadPrefix = threadKey('');
-    for (const key of await kv.list(threadPrefix)) {
-      const record = threadSchema.safeParse(await kv.get<unknown>(key));
+    const keys = await kv.list(threadPrefix);
+    const values = await Promise.all(keys.map(key => kv.get<unknown>(key)));
+    keys.forEach((key, i) => {
+      const record = threadSchema.safeParse(values[i]);
       if (record.success) records.set(key.slice(threadPrefix.length), record.data);
-    }
+    });
     return new Journal(kv, parsed.success ? parsed.data : {enabled: false, generation: 0, configurationId: null, results: []}, records);
   }
 
@@ -57,7 +60,6 @@ export class Journal {
   thread(threadId: string): ThreadRecord | undefined { return this.records.get(threadId); }
   threads(): [string, ThreadRecord][] { return [...this.records]; }
 
-  /** Applies a switch request with request-ID deduplication and generation CAS. */
   setSwitch(input: SwitchInput): Promise<SwitchResult> {
     return this.serialize(async () => {
       const seen = this.current.results.find(r => r.requestId === input.requestId);

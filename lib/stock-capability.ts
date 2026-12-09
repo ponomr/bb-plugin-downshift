@@ -10,7 +10,6 @@ const required = [
 const lookup = (root: unknown, path: string): unknown =>
   path.split('.').reduce<unknown>((value, key) => value && (typeof value === 'object' || typeof value === 'function') ? (value as Record<string, unknown>)[key] : undefined, root);
 
-/** Names of the required APIs this host lacks; empty means supported. */
 export function missingStockApis(bb: BbPluginApi): string[] {
   return required.filter(path => {
     try { return typeof lookup(bb, path) !== 'function'; } catch { return true; }

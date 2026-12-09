@@ -2,7 +2,7 @@ import {defineRpcContract, experimental_PluginRpcRefusal, type BbPluginApi} from
 import {z} from 'zod';
 import {AutomaticDownshift, type AutomaticRecord, type QuotaSnapshot, type ModeOperation} from './lib/automatic';
 import {registerDispatchHook} from './lib/dispatch-decision';
-import {Journal} from './lib/journal';
+import {Journal, SwitchConflictError} from './lib/journal';
 import {StockController,startingSnapshot} from './lib/stock-controller';
 import {readNativeQuota} from './lib/quota-source';
 import {missingStockApis,unsupportedMessage} from './lib/stock-capability';
@@ -46,7 +46,7 @@ export default async function plugin(bb:BbPluginApi){
  const set=async(input:ModeOperation):Promise<DownshiftState>=>{
   if(!controller||disposed)throw new experimental_PluginRpcRefusal({code:'conflict',message:configurationError});
   try{await controller.set(input);return status();}
-  catch(error){if(error instanceof Error&&(error as Error&{code?:string}).code==='execution_policy_conflict')throw new experimental_PluginRpcRefusal({code:'conflict',message:error.message});throw error;}
+  catch(error){if(error instanceof SwitchConflictError)throw new experimental_PluginRpcRefusal({code:'conflict',message:error.message});throw error;}
  };
  const release=()=>{epoch++;readingAbort.abort();readingAbort=new AbortController();automatic?.dispose();automatic=null;unsubscribe();unsubscribe=()=>{};controller?.release();controller=null;latestQuota=null;};
  const register=()=>{

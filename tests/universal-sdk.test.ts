@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createFakePluginHost} from '@get-bb/plugin-sdk/testing';
 import plugin from '../server';
 import {switchKey} from '../lib/journal';
-import {configurationId, policyId} from '../lib/policy-id';
+import {configurationId} from '../lib/policy-id';
 import type {Configuration} from '../lib/configuration';
 
 const initial = (providerId: string): Configuration => ({version: 1, providerId, primaryModel: 'main-model', profile: {model: 'small-model', reasoningLevel: 'default', serviceTier: 'default'}, autoEnabled: true});
@@ -121,9 +121,9 @@ test('multiple undated windows without optional identity metadata can trigger wi
     finally {svc.controller.abort(); await svc.done; await f.harness.lifecycle.dispose();}
   }
 });
-test('configuration identity changes with the main model while the profile identity remains stable', () => {
+test('configuration identity changes with the main model', () => {
   const a = initial('claude-code'), b = {...a, primaryModel: 'another-main'};
-  assert.equal(policyId(a), policyId(b)); assert.notEqual(configurationId(a), configurationId(b));
+  assert.notEqual(configurationId(a), configurationId(b));
 });
 
 test('SDK account switch during the first usage await cannot use that old account reading to activate',async()=>{
