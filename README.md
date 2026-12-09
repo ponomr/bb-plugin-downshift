@@ -101,7 +101,9 @@ Nothing changes in BB itself, and threads of other providers are left alone.
   the Downshift profile waits briefly: Downshift rewrites the queued message and
   pins the Downshift model and reasoning on the thread, then releases it. Later
   turns already match and start without a hold. The composer shows the Downshift
-  model.
+  model. A composer where you picked another model by hand keeps showing that
+  pick until you reload the page or switch threads; each turn sent from it is
+  still held briefly and runs on the Downshift profile.
 - **Hold, never fall back.** If the profile cannot be applied (the thread's host
   is offline, the host does not offer the Downshift model, or another error), the
   message stays queued with a reason that names Downshift. Downshift retries on
