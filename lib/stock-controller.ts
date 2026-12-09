@@ -54,8 +54,7 @@ export class StockController {
   async set(input: SwitchOperation): Promise<DownshiftState> {
     if (this.released) throw Error('Downshift was unloaded.');
     const {journal, configuration} = this.o;
-    const repeated = journal.switch.results.some(r => r.requestId === input.requestId);
-    await journal.setSwitch({...input, configurationId: configurationId(configuration)});
+    const {repeated} = await journal.setSwitch({...input, configurationId: configurationId(configuration)});
     if (!repeated && !input.enabled) this.restoreAll();
     this.notify();
     return this.status();

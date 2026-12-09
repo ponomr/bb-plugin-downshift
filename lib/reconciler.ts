@@ -3,7 +3,7 @@ import {sameProfile, type Profile} from './configuration';
 import type {Journal, ThreadRecord} from './journal';
 
 export type Bb = Pick<BbPluginApi, 'sdk' | 'events' | 'experimental_hooks' | 'pluginId'>;
-type Row = {id: string; threadId: string; model: string | null; reasoningLevel: string | null; serviceTier: string | null; groupWithNext: boolean; updatedAt: number; waitingOn?: {kind: string; pluginId?: string} | null};
+type Row = Awaited<ReturnType<Bb['sdk']['threads']['queuedMessages']['list']>>[number];
 export type Issue = {threadId: string; reason: string};
 export interface Clock {
   now(): number;
@@ -62,6 +62,10 @@ export class Reconciler {
   start() {
     this.o.bb.events.on('message.queued', payload => this.onQueued(payload));
     this.o.bb.events.on('message.dispatched', ({entry}) => { this.rewrittenIds.delete(entry.id); });
+    // A row deleted before it dispatched never fires `message.dispatched`; without this its ID would stay until release.
+    this.o.bb.events.on('message.cancelled', ({entry}) => { this.rewrittenIds.delete(entry.id); });
+    // A deleted thread's record would otherwise stay in KV: only held threads are ever reconciled.
+    this.o.bb.events.on('thread.deleted', ({thread}) => { void this.forget(thread.id); });
   }
 
   rewritten(queuedMessageId: string) { return this.rewrittenIds.has(queuedMessageId); }
@@ -73,8 +77,26 @@ export class Reconciler {
   }
 
   async sweep() {
-    const rows = await this.o.bb.sdk.threads.queue.list({waitHolder: `plugin:${this.o.bb.pluginId}`}) as Row[];
+    const rows = await this.o.bb.sdk.threads.queue.list({waitHolder: `plugin:${this.o.bb.pluginId}`});
     for (const threadId of new Set(rows.map(r => r.threadId))) void this.enqueue(threadId);
+    await this.forgetMissing();
+  }
+
+  /** Drops the record of a deleted thread; there is nothing left to restore on it. */
+  private async forget(threadId: string) {
+    if (this.released || !this.o.journal.thread(threadId)) return;
+    await this.o.journal.deleteThread(threadId).catch(() => {});
+    this.o.changed?.();
+  }
+
+  /** Records of threads deleted while the plugin was not listening; only records waiting for a first turn are checked, the rest are reconciled by their own pass. */
+  private async forgetMissing() {
+    for (const [threadId, record] of this.o.journal.threads()) {
+      if (this.released) return;
+      if (record.stage !== 'awaitingFirstTurn') continue;
+      const gone = await this.o.bb.sdk.threads.get({threadId}).then(() => false, error => errorOf(error).status === 404);
+      if (gone) await this.forget(threadId);
+    }
   }
 
   enqueue(threadId: string): Promise<void> {
@@ -192,7 +214,7 @@ export class Reconciler {
   }
 
   private async held(threadId: string): Promise<Row[]> {
-    const rows = await this.o.bb.sdk.threads.queuedMessages.list({threadId}) as Row[];
+    const rows = await this.o.bb.sdk.threads.queuedMessages.list({threadId});
     return rows.filter(r => r.waitingOn?.kind === 'plugin' && r.waitingOn.pluginId === this.o.bb.pluginId);
   }
 
@@ -206,7 +228,7 @@ export class Reconciler {
         const target = want(row);
         if (sameProfile(row, target)) { this.rewrittenIds.add(row.id); continue; }
         try {
-          await this.o.bb.sdk.threads.queuedMessages.update({threadId, queuedMessageId: row.id, expectedUpdatedAt: row.updatedAt, ...target} as never);
+          await this.o.bb.sdk.threads.queuedMessages.update({threadId, queuedMessageId: row.id, expectedUpdatedAt: row.updatedAt, ...target});
           this.rewrittenIds.add(row.id);
         } catch (error) {
           const e = errorOf(error);
@@ -227,7 +249,7 @@ export class Reconciler {
   }
 
   private async split(threadId: string): Promise<string[] | null> {
-    const queue = await this.o.bb.sdk.threads.queuedMessages.list({threadId}) as Row[];
+    const queue = await this.o.bb.sdk.threads.queuedMessages.list({threadId});
     const group: string[] = [];
     for (const row of queue) { group.push(row.id); if (!row.groupWithNext) break; }
     if (group.length < 2) return null;
