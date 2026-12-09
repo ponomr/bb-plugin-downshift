@@ -58,7 +58,7 @@ export function DownshiftControl(){
   </div>
   {details&&<section className="bb-downshift-details" aria-label="Downshift status">
    <strong>Downshift</strong>{state?.profile&&<p>{state.profile.model} · {state.profile.reasoningLevel} · {state.profile.serviceTier}</p>}
-   <p role="status">{!palette.confirmed?'State unconfirmed by server':state?.phase==='off'?'Off':state?.phase==='disabling'?'Restoring individual profiles':state?.phase==='enabling'?'Enabling at safe native boundaries':'On'}{state?.enabled?`. Ready: ${state.ready} of ${state.eligible}`:''}</p>
+   <p role="status">{!palette.confirmed?'State unconfirmed by server':state?.phase==='off'?'Off':state?.phase==='disabling'?'Restoring individual profiles':state?.phase==='enabling'?'Enabling':'On'}{state?.enabled?`. Ready: ${state.ready} of ${state.eligible}`:''}</p>
    {(error||state?.error)&&<p role="alert">{error?.message??state?.error}</p>}
    {state?.pending.length? <p>Waiting for current turns to finish: {state.pending.length}. Work continues.</p>:null}
    {state?.unavailable.map((item,index)=><p key={`host-${item.threadId}-${index}`} role="alert">{item.hostId??'Host'}: {item.reason}</p>)}

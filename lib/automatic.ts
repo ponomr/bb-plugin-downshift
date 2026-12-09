@@ -28,7 +28,7 @@ export interface AutomaticPorts {
 }
 export type AutomaticView = {status: 'waiting' | 'stale' | 'enabled' | 'suppressed' | 'error'; message: string};
 
-/** The source observer never writes thread options; native execution owns the switch. */
+/** The source observer never writes thread options; the Downshift controller owns the switch. */
 export class AutomaticDownshift {
   view: AutomaticView;
   private record: AutomaticRecord | null = null;
@@ -125,7 +125,7 @@ export class AutomaticDownshift {
         }
         if (Object.keys(consumed).length > 128) throw Error('Automatic history requires review');
         const mode = await this.ports.mode(); if (this.disposed) return;
-        if (!mode.available || mode.error) {this.view = {status: 'error', message: 'Auto waits for a healthy native Downshift controller.'}; return;}
+        if (!mode.available || mode.error) {this.view = {status: 'error', message: 'Auto waits for a healthy Downshift controller.'}; return;}
         if (this.record!.holdForFreshQuota) {
           const next: AutomaticRecord = {version: 2, consumed: {...consumed, ...this.suppression(valid)}, pending: null, holdForFreshQuota: false};
           await this.save(next); this.record = next;

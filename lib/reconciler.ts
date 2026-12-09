@@ -114,7 +114,13 @@ export class Reconciler {
     } catch (error) {
       if (this.released) return;
       const e = errorOf(error);
-      if (e.status === 404) { this.settle(threadId, null); return; }
+      if (e.status === 404) {
+        // Row-level 404s are handled where they occur; one reaching here means the thread is gone.
+        if (this.o.journal.thread(threadId)) await this.o.journal.deleteThread(threadId).catch(() => {});
+        this.settle(threadId, null);
+        this.o.changed?.();
+        return;
+      }
       const held = error instanceof Held ? error
         : e.status === 503 ? new Held("Downshift is waiting for this thread's host", true)
         : new Held(`Downshift could not apply its profile: ${e.message.slice(0, 200)}`, false);
@@ -222,7 +228,13 @@ export class Reconciler {
     const group: string[] = [];
     for (const row of queue) { group.push(row.id); if (!row.groupWithNext) break; }
     if (group.length < 2) return null;
-    await this.o.bb.sdk.threads.queuedMessages.setGroupBoundary({threadId, expectedGroupedPrefixQueuedMessageIds: [group[0]!], groupBoundaryQueuedMessageId: group[0]!});
+    try {
+      await this.o.bb.sdk.threads.queuedMessages.setGroupBoundary({threadId, expectedGroupedPrefixQueuedMessageIds: [group[0]!], groupBoundaryQueuedMessageId: group[0]!});
+    } catch (error) {
+      // The head left or the order moved: the next attempt re-lists and splits again.
+      if (errorOf(error).status === 404 || errorOf(error).status === 409) return null;
+      throw error;
+    }
     return group;
   }
 

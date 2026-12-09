@@ -3,38 +3,25 @@ import assert from 'node:assert/strict';
 import type {BbPluginApi} from '@get-bb/plugin-sdk';
 import {experimental_scanPublicSdkOnly} from '@get-bb/plugin-sdk/testing';
 import plugin from '../server';
-import {nativeProtocol,requiredSemantics,type NativeExecutionPolicies} from '../lib/native-contract';
-import {unavailableDownshift} from '../lib/state';
+import {switchKey} from '../lib/journal';
 import {missingStockApis,unsupportedMessage} from '../lib/stock-capability';
 import type {Configuration} from '../lib/configuration';
-import {policyId,configurationId} from '../lib/policy-id';
+import {configurationId} from '../lib/policy-id';
 
 export const config:Configuration={version:1,providerId:'other-provider',primaryModel:'main-model',profile:{model:'small-model',reasoningLevel:'default',serviceTier:'default'},autoEnabled:false};
 const fn=()=>{};
 export const stockApis=()=>({experimental_hooks:{on:fn,recheck:fn},events:{on:fn},threads:{update:fn,defaultExecutionOptions:fn,queue:{list:fn},queuedMessages:{list:fn,update:fn,setGroupBoundary:fn}}});
-function host(capability?:unknown,initial:Configuration|null=config,stock:any=stockApis()){
- const handlers:Record<string,(value?:any)=>any>={},cleanup:(()=>void|Promise<void>)[]=[],services:string[]=[],notices:string[]=[],signals:string[]=[];
- const storage=new Map<string,unknown>();if(initial)storage.set('configuration-v1',initial);
+function host(initial:Configuration|null=config,stock:any=stockApis(),storage=new Map<string,unknown>()){
+ const handlers:Record<string,(value?:any)=>any>={},cleanup:(()=>void|Promise<void>)[]=[],services:string[]=[],notices:string[]=[],signals:string[]=[],hooks:string[]=[];
+ if(initial)storage.set('configuration-v1',initial);
  const model=(id:string)=>({model:id,displayName:id,reasoningDiscovery:'known',supportedReasoningEfforts:[],defaultReasoningEffort:'default'});
- const bb={experimental_executionPolicies:capability,experimental_hooks:stock.experimental_hooks,events:stock.events,status:{needsConfiguration:(message:string)=>notices.push(message)},storage:{kv:{get:async(key:string)=>storage.get(key),set:async(key:string,value:unknown)=>{storage.set(key,value);}}},rpc:{register:(_contract:unknown,value:typeof handlers)=>Object.assign(handlers,value)},realtime:{publish:(channel:string)=>signals.push(channel)},background:{service:(id:string)=>services.push(id)},onDispose:(callback:()=>void|Promise<void>)=>cleanup.push(callback),sdk:{threads:stock.threads,providers:{list:async()=>[{id:'other-provider',displayName:'Other Provider',available:true,maintenance:{usage:true}}],models:async()=>({models:[model('main-model'),model('small-model'),model('another-small-model')],modelLoadError:null})}}};
- return {bb:bb as unknown as BbPluginApi,handlers,services,notices,signals,cleanup,storage};
+ const hooksApi=stock.experimental_hooks&&{...stock.experimental_hooks,on:(hook:string)=>{hooks.push(hook);}};
+ const kv={get:async(key:string)=>storage.get(key),set:async(key:string,value:unknown)=>{storage.set(key,value);},delete:async(key:string)=>{storage.delete(key);},list:async(prefix='')=>[...storage.keys()].filter(k=>k.startsWith(prefix))};
+ const bb={pluginId:'downshift',experimental_hooks:hooksApi,events:stock.events,status:{needsConfiguration:(message:string)=>notices.push(message)},storage:{kv},rpc:{register:(_contract:unknown,value:typeof handlers)=>Object.assign(handlers,value)},realtime:{publish:(channel:string)=>signals.push(channel)},background:{service:(id:string)=>services.push(id)},onDispose:(callback:()=>void|Promise<void>)=>cleanup.push(callback),sdk:{threads:stock.threads,providers:{list:async()=>[{id:'other-provider',displayName:'Other Provider',available:true,maintenance:{usage:true}}],models:async()=>({models:[model('main-model'),model('small-model'),model('another-small-model')],modelLoadError:null})}}};
+ return {bb:bb as unknown as BbPluginApi,handlers,services,notices,signals,cleanup,storage,hooks,kv};
 }
 const operation=(configuration:Configuration=config)=>({enabled:true,expectedGeneration:0,requestId:'5072ce12-1ad6-4b1d-942c-e106ee17747a',configurationId:configurationId(configuration)});
-function nativeFixture(){
- let releases=0,unsubscribed=0,mutations=0,changed=()=>{};
- const declarations:any[]=[];
- const native:NativeExecutionPolicies={describe:()=>({protocol:nativeProtocol,semantics:requiredSemantics}),register:declaration=>{
-  declarations.push(declaration);let state={...unavailableDownshift(),profile:declaration.profile,available:true,error:null};
-  return {status:()=>state,set:input=>{assert.equal(input.expectedGeneration,state.generation);mutations++;state={...state,enabled:input.enabled,phase:input.enabled?'on':'off',generation:state.generation+1};return state;},subscribe:callback=>{changed=callback;return()=>{unsubscribed++;};},release:()=>{releases++;}};
- }};
- return {native,declarations,get releases(){return releases;},get mutations(){return mutations;},get unsubscribed(){return unsubscribed;},changed:()=>changed()};
-}
-test('stock and incomplete capability cannot register or mutate',async()=>{
- for(const cap of [undefined,{}, ...['catalog-profile-validation','consistent-durable-registry'].map(missing=>({describe:()=>({protocol:nativeProtocol,semantics:requiredSemantics.filter(s=>s!==missing)}),register:()=>{throw Error('must not register');}}))]){
-  const h=host(cap);await plugin(h.bb);assert.equal(h.handlers.economy_state!().available,false);assert.match(h.handlers.economy_state!().error,/Stock BB/);
-  await assert.rejects(h.handlers.economy_set!(operation()),/native/);
- }
-});
+const generation=(h:ReturnType<typeof host>)=>(h.storage.get(switchKey) as {generation:number}|undefined)?.generation??0;
 test('stock capability probe names each missing API',()=>{
  const full=stockApis(),probe=(b:any)=>missingStockApis({experimental_hooks:b.experimental_hooks,events:b.events,sdk:{threads:b.threads}} as unknown as BbPluginApi);
  assert.deepEqual(probe(full),[]);
@@ -47,41 +34,55 @@ test('stock capability probe names each missing API',()=>{
 test('older BB without the stock APIs shows the unsupported state and refuses the switch',async()=>{
  const full=stockApis();
  for(const stock of [{...full,experimental_hooks:undefined},{...full,threads:{...full.threads,queuedMessages:{list:fn,setGroupBoundary:fn}}},{...full,threads:{...full.threads,queuedMessages:{list:fn,update:fn}}}]){
-  const n=nativeFixture(),h=host(n.native,config,stock);await plugin(h.bb);
+  const h=host(config,stock);await plugin(h.bb);
   const state=h.handlers.economy_state!();assert.equal(state.available,false);assert.match(state.error,/requires BB 0\.51\.0 or newer/);
   assert.equal(h.notices.length,1);assert.match(h.notices[0]!,/requires BB 0\.51\.0 or newer/);
   await assert.rejects(h.handlers.economy_set!(operation()),(e:any)=>e.code==='conflict'&&/requires BB 0\.51\.0/.test(e.message));
-  assert.equal(n.declarations.length,0);
+  assert.equal(h.handlers.economy_configuration!().executionSupported,false);assert.deepEqual(h.hooks,[]);assert.equal(h.storage.has(switchKey),false);
  }
 });
+test('stock BB registers the dispatch hook once and is ready without any companion',async()=>{
+ const h=host();await plugin(h.bb);
+ assert.deepEqual(h.hooks,['message.dispatch']);assert.equal(h.notices.length,0);
+ const state=h.handlers.economy_state!();assert.equal(state.available,true);assert.equal(state.phase,'off');assert.equal(state.error,null);
+ assert.equal(h.handlers.economy_configuration!().executionSupported,true);
+});
 test('first install has no implied model; selection uses any available provider and survives reload',async()=>{
- const n=nativeFixture(),h=host(n.native,null);await plugin(h.bb);
- assert.equal(n.declarations.length,0);assert.equal(h.handlers.economy_configuration!().configuration,null);
+ const h=host(null);await plugin(h.bb);
+ assert.equal(h.handlers.economy_configuration!().configuration,null);
  assert.equal(h.handlers.economy_state!().profile,null);await assert.rejects(h.handlers.economy_set!(operation()));
  const catalog=await h.handlers.economy_catalog!({providerId:'other-provider'});assert.equal(catalog.models.length,3);assert.equal(catalog.providers[0].usageSupported,true);
- await h.handlers.economy_configure!(config);assert.deepEqual(n.declarations[0],{id:policyId(config),providerId:config.providerId,profile:config.profile});
- assert.deepEqual(h.storage.get('configuration-v1'),config);
- const restarted=host(nativeFixture().native,h.storage.get('configuration-v1') as Configuration);await plugin(restarted.bb);assert.equal(restarted.handlers.economy_state!().configurationId,configurationId(config));
+ await h.handlers.economy_configure!(config);assert.deepEqual(h.handlers.economy_state!().profile,config.profile);
+ assert.deepEqual(h.storage.get('configuration-v1'),config);assert.deepEqual(h.hooks,['message.dispatch']);
+ const restarted=host(h.storage.get('configuration-v1') as Configuration);await plugin(restarted.bb);assert.equal(restarted.handlers.economy_state!().configurationId,configurationId(config));
 });
-test('native subscription and handle release once; no mutations after disposal',async()=>{
- const n=nativeFixture(),h=host(n.native);await plugin(h.bb);n.changed();assert.equal(h.signals.length,1);
- assert.equal((await h.handlers.economy_set!(operation())).enabled,true);
- for(const dispose of h.cleanup)await dispose();n.changed();assert.equal(n.releases,1);assert.equal(n.unsubscribed,1);
- await assert.rejects(h.handlers.economy_set!(operation()));assert.equal(n.mutations,1);
+test('a switch is durable, publishes a change, and nothing mutates after disposal',async()=>{
+ const storage=new Map<string,unknown>(),h=host(config,stockApis(),storage);await plugin(h.bb);
+ const on=await h.handlers.economy_set!(operation());assert.equal(on.enabled,true);assert.equal(on.phase,'on');assert.equal(on.generation,1);assert.ok(h.signals.length>=1);
+ assert.equal((await h.handlers.economy_set!(operation())).generation,1,'a repeated request ID returns the same switch');
+ for(const dispose of h.cleanup)await dispose();
+ await assert.rejects(h.handlers.economy_set!({...operation(),enabled:false,expectedGeneration:1,requestId:crypto.randomUUID()}));assert.equal(generation(h),1);
+ const reloaded=host(null,stockApis(),storage);await plugin(reloaded.bb);assert.equal(reloaded.handlers.economy_state!().enabled,true,'the switch survives a reload (R11)');
+});
+test('a stale generation is refused with conflict',async()=>{
+ const h=host();await plugin(h.bb);
+ await assert.rejects(h.handlers.economy_set!({...operation(),expectedGeneration:4}),(e:any)=>e.code==='conflict'&&/another window/.test(e.message));assert.equal(generation(h),0);
 });
 test('changing profiles requires OFF; stale switch requests cannot target a newly configured profile',async()=>{
- const n=nativeFixture(),h=host(n.native);await plugin(h.bb);const next={...config,profile:{...config.profile,model:'another-small-model'}};
- await h.handlers.economy_set!(operation());await assert.rejects(h.handlers.economy_configure!(next),/Turn Downshift off/);assert.equal(n.releases,0);
- await h.handlers.economy_set!({...operation(),enabled:false,expectedGeneration:1});await h.handlers.economy_configure!(next);assert.equal(n.releases,1);
- await assert.rejects(h.handlers.economy_set!(operation()),/model selection changed/);assert.equal(n.mutations,2);
- assert.equal((await h.handlers.economy_set!(operation(next))).enabled,true);
+ const h=host();await plugin(h.bb);const next={...config,profile:{...config.profile,model:'another-small-model'}};
+ await h.handlers.economy_set!(operation());await assert.rejects(h.handlers.economy_configure!(next),/Turn Downshift off/);
+ await h.handlers.economy_set!({...operation(),enabled:false,expectedGeneration:1,requestId:crypto.randomUUID()});await h.handlers.economy_configure!(next);
+ await assert.rejects(h.handlers.economy_set!({...operation(),expectedGeneration:2}),/model selection changed/);assert.equal(generation(h),2);
+ assert.equal((await h.handlers.economy_set!({...operation(next),expectedGeneration:2,requestId:crypto.randomUUID()})).enabled,true);
 });
 test('forged models, reasoning, service tiers and unsupported automatic quotas fail before configuration writes',async()=>{
- const n=nativeFixture(),h=host(n.native,null);await plugin(h.bb);
+ const h=host(null);await plugin(h.bb);
  for(const bad of [{...config,primaryModel:'unknown'},{...config,profile:{...config.profile,model:'unknown'}},{...config,profile:{...config.profile,reasoningLevel:'invented'}},{...config,profile:{...config.profile,serviceTier:'fast'}}])await assert.rejects(h.handlers.economy_configure!(bad));
- assert.equal(n.declarations.length,0);assert.equal(h.storage.has('configuration-v1'),false);
+ assert.equal(h.storage.has('configuration-v1'),false);
 });
-test('failed native subscription releases the handle and preserves the registration error',async()=>{
- let releases=0;const h=host({describe:()=>({protocol:nativeProtocol,semantics:requiredSemantics}),register:()=>({status:()=>({}),set:()=>({}),subscribe:()=>{throw Error('failed');},release:()=>releases++})});await plugin(h.bb);assert.equal(releases,1);assert.match(h.handlers.economy_state!().error,/registration failed: failed/);
+test('a journal that cannot load keeps the switch unavailable with the cause',async()=>{
+ const h=host();h.kv.list=async()=>{throw Error('disk failed');};await plugin(h.bb);
+ const state=h.handlers.economy_state!();assert.equal(state.available,false);assert.match(state.error,/could not load its journal: disk failed/);
+ assert.match(h.notices[0]!,/could not load its journal/);await assert.rejects(h.handlers.economy_set!(operation()),(e:any)=>e.code==='conflict');
 });
 test('package uses public SDK imports only',async()=>{const result=await experimental_scanPublicSdkOnly(process.cwd(),{allow:[/^react$/, /^react-dom$/]});assert.deepEqual(result.violations,[]);assert.deepEqual(result.privateDependencies,[]);});

@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createFakePluginHost} from '@get-bb/plugin-sdk/testing';
 import plugin from '../server';
-import {nativeProtocol, requiredSemantics} from '../lib/native-contract';
-import {unavailableDownshift} from '../lib/state';
+import {switchKey} from '../lib/journal';
 import {configurationId, policyId} from '../lib/policy-id';
 import type {Configuration} from '../lib/configuration';
 
@@ -12,31 +11,33 @@ const window = (usedPercent = 97, extra: Record<string, unknown> = {}):{label:st
 const usage = (windows = [window()], accountKey: string | null = 'issuer:test-account') => ({status: 'ok', accountEmail: null, planLabel: null, accountKey, windows});
 const model = (id: string) => ({id, model: id, displayName: id, description: '', reasoningDiscovery: 'known' as const, supportedReasoningEfforts: [], defaultReasoningEffort: 'default', isDefault: false});
 async function until(condition: () => boolean) {for (let i = 0; i < 150 && !condition(); i++) await new Promise<void>(r => setImmediate(r)); assert.ok(condition(), 'expected async milestone');}
-function native() {
-  const states = new Map<string, ReturnType<typeof unavailableDownshift>>(), calls: {providerId: string; input: any}[] = [], declarations: any[] = [];
-  let releases = 0;
-  const capability = {describe: () => ({protocol: nativeProtocol, semantics: requiredSemantics}), register: (d: any) => {
-    declarations.push(d);
-    if (!states.has(d.id)) states.set(d.id, {...unavailableDownshift(), available: true, error: null, profile: d.profile});
-    return {status: () => states.get(d.id), set: (input: any) => {
-      const old = states.get(d.id)!; assert.equal(input.expectedGeneration, old.generation); calls.push({providerId: d.providerId, input});
-      const next = {...old, generation: old.generation + 1, enabled: input.enabled, phase: input.enabled ? 'on' as const : 'off' as const}; states.set(d.id, next); return next;
-    }, subscribe: () => () => {}, release: () => {releases++;}};
-  }};
-  return {capability, calls, declarations, get releases() {return releases;}};
+/** Records each durable switch write; the stock controller writes the journal switch once per accepted request. */
+function switches(providerId: string) {
+  const calls: {providerId: string; input: {enabled: boolean; expectedGeneration: number; requestId: string}}[] = [], attempts: string[] = [];
+  let failures = 0;
+  const watch = (bb: {storage: {kv: {set(key: string, value: unknown): Promise<void>}}}) => {
+    const kv = bb.storage.kv, set = kv.set.bind(kv);
+    kv.set = async (key, value: any) => {
+      if (key !== switchKey) return set(key, value);
+      const requestId = value.results.at(-1).requestId; attempts.push(requestId);
+      if (failures > 0) {failures--; throw Error('not sent');}
+      await set(key, value); calls.push({providerId, input: {enabled: value.enabled, expectedGeneration: value.generation - 1, requestId}});
+    };
+  };
+  return {calls, attempts, watch, failNext: () => {failures++;}};
 }
 async function fixture(providerId: string, extraProviders: string[] = []) {
   let currentUsage: any = usage(), currentHost = 'test-host';
-  const ids = [providerId, ...extraProviders], n = native();
+  const ids = [providerId, ...extraProviders], n = switches(providerId);
   let read = async (id: string): Promise<any> => ({[id]: currentUsage});
   const h = createFakePluginHost({pluginId: 'downshift', sdk: {
     providers: {list: async () => ids.map(id => ({id, displayName: id, available: true, maintenance: {usage: true}})), models: async () => ({models: [model('main-model'), model('small-model'), model('another-main')], modelLoadError: null})},
     system: {config: async () => ({primaryHostId: currentHost}), usageLimits: async args => read(args!.providerId!)},
   }});
-  Object.assign(h.bb, {experimental_executionPolicies: n.capability});
+  n.watch(h.bb as any);
   await h.bb.storage.kv.set('configuration-v1', initial(providerId)); await plugin(h.bb);
   let current=h;
-  return {...h,get bb(){return current.bb;},get harness(){return current.harness;},reload:async()=>{current=await current.harness.lifecycle.reload(async bb=>{Object.assign(bb,{experimental_executionPolicies:n.capability});await plugin(bb);});}, n, setUsage: (u: any) => {currentUsage = u;}, setRead: (r: typeof read) => {read = r;}, setHost: (id: string) => {currentHost = id;},
+  return {...h,get bb(){return current.bb;},get harness(){return current.harness;},reload:async()=>{current=await current.harness.lifecycle.reload(async bb=>{n.watch(bb as any);await plugin(bb);});}, n, setUsage: (u: any) => {currentUsage = u;}, setRead: (r: typeof read) => {read = r;}, setHost: (id: string) => {currentHost = id;},
     state: () => current.harness.behavior.callRpc('economy_state', null) as Promise<any>,
     manual: (enabled: boolean) => {return current.harness.behavior.callRpc('economy_state', null).then((v: any) => current.harness.behavior.callRpc('economy_set', {enabled, expectedGeneration: v.generation, requestId: crypto.randomUUID(), configurationId: v.configurationId}));}};
 }
@@ -50,7 +51,6 @@ for (const providerId of ['claude-code', 'acp-opencode', 'new-quota-provider']) 
     assert.equal(f.harness.inspection.sdk.callsTo('threads.spawn').length, 0);
     const pending = await f.bb.storage.kv.get<any>(`automatic-v2:${providerId}`); assert.equal(pending.pending, null); assert.ok(Object.keys(pending.consumed).length);
   } finally {svc.controller.abort(); await svc.done; await f.harness.lifecycle.dispose();}
-  assert.equal(f.n.releases, 1);
 });
 test('SDK model M2 low does not trigger primary M1; native Claude family metadata and shared limits work', async t => {
   t.mock.timers.enable({apis: ['setTimeout']}); const f = await fixture('claude-code');
@@ -121,7 +121,7 @@ test('multiple undated windows without optional identity metadata can trigger wi
     finally {svc.controller.abort(); await svc.done; await f.harness.lifecycle.dispose();}
   }
 });
-test('configuration identity changes with the main model while the native profile identity remains stable for restore', () => {
+test('configuration identity changes with the main model while the profile identity remains stable', () => {
   const a = initial('claude-code'), b = {...a, primaryModel: 'another-main'};
   assert.equal(policyId(a), policyId(b)); assert.notEqual(configurationId(a), configurationId(b));
 });
@@ -158,8 +158,7 @@ for(const hasAccount of [false,true])test(`canonical dated windows without kind/
 
 test('connection-scope uncertain pending is never replayed after reload; a fresh low decision gets a new UUID and CAS',async()=>{
  const f=await fixture('unknown-account-provider');f.setUsage(usage([window()],null));
- let first=true;const attempts:string[]=[],register=f.n.capability.register;
- f.n.capability.register=d=>{const h=register(d);return {...h,set:input=>{attempts.push(input.requestId);if(first){first=false;throw Error('not sent');}return h.set(input);}};};
+ f.n.failNext();const attempts=f.n.attempts;
  await f.reload();let svc=f.harness.behavior.runService('quota');
  try{
   await until(()=>f.harness.realtimeSignals.length>0);assert.equal(f.n.calls.length,0);const prepared=await f.bb.storage.kv.get<any>('automatic-v2:unknown-account-provider');assert.equal(prepared.pending.sourceScope,'connection');
