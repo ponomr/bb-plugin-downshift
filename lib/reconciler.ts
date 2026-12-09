@@ -50,7 +50,10 @@ export class Reconciler {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly lastEvent = new Map<string, number>();
   private readonly reasons = new Map<string, {reason: string; unavailable: boolean}>();
-  private readonly retries = new Map<string, {cancel: () => void; failures: number}>();
+  /** Scheduled retry per thread; the timer removes only this handle. */
+  private readonly retries = new Map<string, () => void>();
+  /** Consecutive failed passes per thread; only a successful pass resets it, so backoff grows. */
+  private readonly failures = new Map<string, number>();
   private readonly rewrittenIds = new Set<string>();
   private released = false;
 
@@ -89,8 +92,9 @@ export class Reconciler {
 
   release() {
     this.released = true;
-    for (const retry of this.retries.values()) retry.cancel();
+    for (const cancel of this.retries.values()) cancel();
     this.retries.clear();
+    this.failures.clear();
     this.rewrittenIds.clear();
   }
 
@@ -143,7 +147,10 @@ export class Reconciler {
       want = () => this.o.profile;
     } else {
       const original = record!.original;
-      want = fullRestore ? () => original : row => ({model: row.model ?? original.model, reasoningLevel: row.reasoningLevel ?? original.reasoningLevel, serviceTier: original.serviceTier});
+      // A row still on the Downshift model and reasoning was composed on the Downshift pin (a pass that
+      // restored the pin may have failed before rewriting it), so it gets the full original too.
+      const onPin = (row: Row) => row.model === this.o.profile.model && row.reasoningLevel === this.o.profile.reasoningLevel;
+      want = row => fullRestore || onPin(row) ? original : {model: row.model ?? original.model, reasoningLevel: row.reasoningLevel ?? original.reasoningLevel, serviceTier: original.serviceTier};
     }
     await this.rewrite(threadId, want);
     await this.recheck(threadId);
@@ -255,17 +262,16 @@ export class Reconciler {
 
   private settle(threadId: string, held: Held | null) {
     const before = this.reasons.get(threadId)?.reason;
-    const retry = this.retries.get(threadId);
+    this.retries.get(threadId)?.();
+    this.retries.delete(threadId);
     if (!held) {
-      retry?.cancel();
-      this.retries.delete(threadId);
+      this.failures.delete(threadId);
       this.reasons.delete(threadId);
     } else {
       this.reasons.set(threadId, {reason: held.reason, unavailable: held.unavailable});
-      retry?.cancel();
-      const failures = (retry?.failures ?? -1) + 1;
-      const cancel = this.clock.schedule(() => { this.retries.delete(threadId); void this.enqueue(threadId); }, backoff(failures));
-      this.retries.set(threadId, {cancel, failures});
+      const failures = this.failures.get(threadId) ?? 0;
+      this.failures.set(threadId, failures + 1);
+      this.retries.set(threadId, this.clock.schedule(() => { this.retries.delete(threadId); void this.enqueue(threadId); }, backoff(failures)));
     }
     if (before !== this.reasons.get(threadId)?.reason) this.o.changed?.();
   }

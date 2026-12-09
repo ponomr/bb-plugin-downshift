@@ -15,10 +15,11 @@ function host(initial:Configuration|null=config,stock:any=stockApis(),storage=ne
  const handlers:Record<string,(value?:any)=>any>={},cleanup:(()=>void|Promise<void>)[]=[],services:string[]=[],notices:string[]=[],signals:string[]=[],hooks:string[]=[];
  if(initial)storage.set('configuration-v1',initial);
  const model=(id:string)=>({model:id,displayName:id,reasoningDiscovery:'known',supportedReasoningEfforts:[],defaultReasoningEffort:'default'});
- const hooksApi=stock.experimental_hooks&&{...stock.experimental_hooks,on:(hook:string)=>{hooks.push(hook);}};
+ const hookHandlers:Record<string,(ctx:any)=>any>={};
+ const hooksApi=stock.experimental_hooks&&{...stock.experimental_hooks,on:(hook:string,handler:(ctx:any)=>any)=>{hooks.push(hook);hookHandlers[hook]=handler;}};
  const kv={get:async(key:string)=>storage.get(key),set:async(key:string,value:unknown)=>{storage.set(key,value);},delete:async(key:string)=>{storage.delete(key);},list:async(prefix='')=>[...storage.keys()].filter(k=>k.startsWith(prefix))};
  const bb={pluginId:'downshift',experimental_hooks:hooksApi,events:stock.events,status:{needsConfiguration:(message:string)=>notices.push(message)},storage:{kv},rpc:{register:(_contract:unknown,value:typeof handlers)=>Object.assign(handlers,value)},realtime:{publish:(channel:string)=>signals.push(channel)},background:{service:(id:string)=>services.push(id)},onDispose:(callback:()=>void|Promise<void>)=>cleanup.push(callback),sdk:{threads:stock.threads,providers:{list:async()=>[{id:'other-provider',displayName:'Other Provider',available:true,maintenance:{usage:true}}],models:async()=>({models:[model('main-model'),model('small-model'),model('another-small-model')],modelLoadError:null})}}};
- return {bb:bb as unknown as BbPluginApi,handlers,services,notices,signals,cleanup,storage,hooks,kv};
+ return {bb:bb as unknown as BbPluginApi,handlers,services,notices,signals,cleanup,storage,hooks,hookHandlers,kv};
 }
 const operation=(configuration:Configuration=config)=>({enabled:true,expectedGeneration:0,requestId:'5072ce12-1ad6-4b1d-942c-e106ee17747a',configurationId:configurationId(configuration)});
 const generation=(h:ReturnType<typeof host>)=>(h.storage.get(switchKey) as {generation:number}|undefined)?.generation??0;
@@ -80,10 +81,21 @@ test('forged models, reasoning, service tiers and unsupported automatic quotas f
  for(const bad of [{...config,primaryModel:'unknown'},{...config,profile:{...config.profile,model:'unknown'}},{...config,profile:{...config.profile,reasoningLevel:'invented'}},{...config,profile:{...config.profile,serviceTier:'fast'}}])await assert.rejects(h.handlers.economy_configure!(bad));
  assert.equal(h.storage.has('configuration-v1'),false);
 });
-test('a journal that cannot load keeps the switch unavailable with the cause',async()=>{
- const h=host();h.kv.list=async()=>{throw Error('disk failed');};await plugin(h.bb);
+test('a journal that cannot load holds with the cause, retries with backoff and recovers',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const h=host(),list=h.kv.list;let failures=0;h.kv.list=async()=>{failures++;throw Error('disk failed');};
+ await plugin(h.bb);
  const state=h.handlers.economy_state!();assert.equal(state.available,false);assert.match(state.error,/could not load its journal: disk failed/);
- assert.match(h.notices[0]!,/could not load its journal/);await assert.rejects(h.handlers.economy_set!(operation()),(e:any)=>e.code==='conflict');
+ await assert.rejects(h.handlers.economy_set!(operation()),(e:any)=>e.code==='conflict');
+ const dispatch=(providerId:string)=>h.hookHandlers['message.dispatch']!({thread:{id:'thr_1',providerId},attempt:'start-turn',requestedExecution:{providerId,model:'main-model',reasoningLevel:'default',serviceTier:'default'},queuedMessages:[{id:'q1'}]});
+ const held=dispatch('other-provider');assert.equal(held.action,'wait');assert.match(held.reason,/could not load its journal: disk failed/);
+ assert.equal(dispatch('codex').action,'proceed');
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ t.mock.timers.tick(2_000);await flush();assert.equal(failures,2);
+ t.mock.timers.tick(2_000);await flush();assert.equal(failures,2,'the second retry waits 4 s');
+ h.kv.list=list;t.mock.timers.tick(2_000);await flush();
+ assert.equal(h.handlers.economy_state!().available,true);assert.equal(dispatch('other-provider').action,'proceed');
+ for(const callback of h.cleanup)await callback();
 });
 test('shipped files carry no trace of the removed native integration (R14)',async()=>{
  const {readFile,readdir}=await import('node:fs/promises');

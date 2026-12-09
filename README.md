@@ -107,7 +107,9 @@ Nothing changes in BB itself, and threads of other providers are left alone.
   message stays queued with a reason that names Downshift. Downshift retries on
   its own and releases it once the profile applies. BB's **Send now** on a held
   message runs it as requested, bypassing Downshift; turning Downshift OFF also
-  releases it on the original profile.
+  releases it on the original profile. If Downshift cannot load its stored
+  state at start, turns of the selected provider are held with that error as the
+  reason while it retries, and released once it loads.
 - **Two paths Downshift cannot intercept.** The re-send of an edited message and
   compaction do not pass BB's dispatch hook. On a thread with the Downshift model
   pinned they normally run on it, but an edited message that explicitly asks for

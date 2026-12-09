@@ -57,6 +57,17 @@ test('OFF: awaitingFirstTurn proceeds on the original tier and drops the record,
  }
  assert.equal(action(decide(ctx({...original,serviceTier:'default'}),snapshot({enabled:false,record:record('awaitingFirstTurn')}).s)),'wait');
 });
+test('OFF: an awaitingFirstTurn turn still on the Downshift model and reasoning waits for the rewrite',()=>{
+ const {s,dropped}=snapshot({enabled:false,record:record('awaitingFirstTurn')});
+ const r=decide(ctx({...profile,serviceTier:original.serviceTier}),s);
+ assert.equal(action(r),'wait');assert.equal(r.drop,undefined);assert.deepEqual(dropped,[]);
+ const same={providerId:'claude-code',original:{...profile},generation:1,stage:'awaitingFirstTurn' as const};
+ assert.equal(action(decide(ctx(profile),snapshot({enabled:false,record:same}).s)),'proceed');
+});
+test('a failed journal load holds with its cause as the reason',()=>{
+ const s={...snapshot({loaded:false}).s,reason:()=>'Downshift could not load its journal: disk failed'};
+ assert.match((decide(ctx(profile),s).decision as {reason:string}).reason,/could not load its journal/);
+});
 test('the registered handler turns a throwing decision into a Downshift wait and drops records it proceeds past',async()=>{
  const host=createFakePluginHost({pluginId:'downshift'});
  let current:DispatchSnapshot|null=null;

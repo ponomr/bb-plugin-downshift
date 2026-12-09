@@ -8,7 +8,7 @@ type Decision = {action: 'proceed'} | {action: 'wait'; reason: string; recheckAt
 export interface DispatchSnapshot {
   providerId: string;
   profile: Profile;
-  /** False until the journal has loaded. */
+  /** False until the journal has loaded; `reason` then explains a failed load. */
   loaded: boolean;
   enabled: boolean;
   record(threadId: string): ThreadRecord | undefined;
@@ -29,7 +29,7 @@ export function decide(ctx: MessageDispatchHookContext, s: DispatchSnapshot | nu
   const threadId = ctx.thread.id, requested = ctx.requestedExecution;
   if (!s || ctx.thread.providerId !== s.providerId) return {decision: proceed};
   if (ctx.attempt === 'join-turn') return {decision: proceed};
-  if (!s.loaded) return {decision: wait('Downshift is starting')};
+  if (!s.loaded) return {decision: wait(s.reason(threadId) ?? 'Downshift is starting')};
   if (s.enabled) {
     if (sameProfile(requested, s.profile)) return {decision: proceed};
     const rewritten = ctx.queuedMessages.length > 0 && ctx.queuedMessages.every(m => s.rewritten(m.id));
@@ -38,7 +38,10 @@ export function decide(ctx: MessageDispatchHookContext, s: DispatchSnapshot | nu
   }
   const record = s.record(threadId);
   if (!record) return {decision: proceed};
-  if (record.stage === 'awaitingFirstTurn' && requested.serviceTier === record.original.serviceTier) return {decision: proceed, drop: threadId};
+  // A turn still on the Downshift model and reasoning was composed on the Downshift pin, so it waits for the rewrite.
+  const onPin = requested.model === s.profile.model && requested.reasoningLevel === s.profile.reasoningLevel
+    && (requested.model !== record.original.model || requested.reasoningLevel !== record.original.reasoningLevel);
+  if (record.stage === 'awaitingFirstTurn' && !onPin && requested.serviceTier === record.original.serviceTier) return {decision: proceed, drop: threadId};
   if (record.stage !== 'awaitingFirstTurn' && sameProfile(requested, record.original)) return {decision: proceed};
   return {decision: wait(s.reason(threadId) ?? "Downshift is restoring this thread's original model")};
 }

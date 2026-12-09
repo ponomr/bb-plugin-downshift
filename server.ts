@@ -25,15 +25,17 @@ export default async function plugin(bb:BbPluginApi){
  let controller:StockController|null=null,unsubscribe=()=>{},automatic:AutomaticDownshift|null=null;
  let configurationError=unsupported??'Choose your main model and a Downshift model in Downshift settings.';
  let latestQuota:QuotaSnapshot|null=null,quotaSignal:AbortSignal|null=null,disposed=false,reconfiguring=false,epoch=0,manualOffPending=0;
+ let journalError:string|null=null;
  // One handler for the plugin's lifetime; it reads whichever controller is current (KTD2).
- if(!unsupported)registerDispatchHook(bb,()=>disposed?null:controller?.snapshot()??(configuration&&!journal?startingSnapshot(configuration):null));
+ if(!unsupported)registerDispatchHook(bb,()=>disposed?null:controller?.snapshot()??(configuration&&!journal?startingSnapshot(configuration,journalError):null));
  const parsed=configurationSchema.safeParse(await bb.storage.kv.get<unknown>('configuration-v1'));
  configuration=parsed.success?parsed.data:null;
- if(!unsupported){
-  try{journal=await Journal.load(bb.storage.kv);}
-  catch(error){configurationError=`Downshift could not load its journal: ${error instanceof Error?error.message.slice(0,500):'unknown error'}`;}
- }
- const supported=!!journal;
+ const loadJournal=async()=>{
+  try{journal=await Journal.load(bb.storage.kv);journalError=null;return true;}
+  catch(error){journalError=configurationError=`Downshift could not load its journal: ${error instanceof Error?error.message.slice(0,500):'unknown error'}`;return false;}
+ };
+ if(!unsupported)await loadJournal();
+ let supported=!!journal;
  let readingAbort=new AbortController();
  let operations:Promise<unknown>=Promise.resolve();
  const serialize=<T,>(action:()=>Promise<T>):Promise<T>=>{const result=operations.then(action);operations=result.catch(()=>{});return result;};
@@ -65,7 +67,18 @@ export default async function plugin(bb:BbPluginApi){
   }catch(error){configurationError=`Downshift could not start: ${error instanceof Error?error.message.slice(0,500):'unknown error'}`;release();}
  };
  register();
- if(!supported)bb.status.needsConfiguration(configurationError);
+ if(unsupported)bb.status.needsConfiguration(unsupported);
+ // A failed load keeps turns held with its reason (hold, never fall back) and retries until it loads.
+ // BB clears needs-configuration only on reload, so the error shows in the state and hold reason instead.
+ if(!unsupported&&!journal)void(async()=>{
+  for(let delay=2_000;!disposed;delay=Math.min(60_000,delay*2)){
+   await new Promise(resolve=>setTimeout(resolve,delay));
+   if(disposed||!await loadJournal()||disposed)continue;
+   supported=true;configurationError='Choose your main model and a Downshift model in Downshift settings.';
+   // The controller's start sweep reconciles and releases the turns held meanwhile.
+   register();publish();return;
+  }
+ })();
  bb.onDispose(async()=>{disposed=true;const previous=automatic;release();await previous?.settled();});
  const catalog=async(providerId:string|null):Promise<Catalog>=>{
   const signal=AbortSignal.timeout(12_000);

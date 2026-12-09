@@ -5,10 +5,10 @@ import {configurationId} from './policy-id';
 import {Reconciler, type Bb, type Clock} from './reconciler';
 import type {DownshiftState} from './state';
 
-/** Hook view while the journal is still loading: turns of the configured provider wait (KTD6). */
-export const startingSnapshot = (config: Configuration): DispatchSnapshot => ({
+/** Hook view while the journal is still loading: turns of the configured provider wait (KTD6), with `error` as the reason after a failed load. */
+export const startingSnapshot = (config: Configuration, error?: string | null): DispatchSnapshot => ({
   providerId: config.providerId, profile: config.profile, loaded: false, enabled: false,
-  record: () => undefined, rewritten: () => false, reason: () => undefined, drop: () => {},
+  record: () => undefined, rewritten: () => false, reason: () => error ?? undefined, drop: () => {},
 });
 
 /**

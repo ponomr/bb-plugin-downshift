@@ -104,6 +104,28 @@ test('OFF: a held row on a restorePending thread is pinned back and rewritten to
  f.queued(f.add('q1',profile));await r.idle();
  assert.equal(f.thread.model,'main');assert.equal(f.rows.length,0);assert.equal(journal.thread('thr_1')?.stage,'awaitingFirstTurn');
 });
+test('consecutive failed passes back off 2 s, 4 s, 8 s; a success resets the count',{timeout:5_000},async()=>{
+ const f=fakeBb({threadExec:main});const delays:number[]=[],schedule=f.clock.schedule;
+ f.clock.schedule=(fn,ms)=>{delays.push(ms);return schedule(fn,ms);};
+ const {r}=await setup(f);
+ const down=http(503,'down','model_catalog_unavailable');
+ f.failNext('update',down,down,down);
+ f.queued(f.add('q1',main));await r.idle();
+ for(let i=0;i<3;i++){await f.runTimers();await r.idle();}
+ assert.deepEqual(delays,[2_000,4_000,8_000]);assert.equal(f.rows.length,0);assert.equal(r.reason('thr_1'),undefined);
+ f.failNext('qupdate',down);f.queued(f.add('q2',main));await r.idle();
+ assert.deepEqual(delays.at(-1),2_000);
+});
+test('OFF: a retry after the pin was restored still rewrites rows composed on the Downshift pin to the full original',{timeout:5_000},async()=>{
+ const f=fakeBb({threadExec:profile});const {r,journal}=await setup(f,{enabled:false,generation:2});
+ f.setWant(()=>main);
+ await journal.putThread('thr_1',record('restorePending'));
+ f.failNext('qupdate',http(500,'boom'));
+ f.queued(f.add('q1',profile));await r.idle();
+ assert.equal(journal.thread('thr_1')?.stage,'awaitingFirstTurn');assert.equal(f.rows.length,1);assert.equal(f.rows[0]!.model,'small');
+ await f.runTimers();await r.idle();
+ assert.equal(f.rows.length,0);assert.equal(f.thread.model,'main');
+});
 test('release stops timers and ignores later events',async()=>{
  const f=fakeBb({threadExec:main});const {r}=await setup(f);
  f.failNext('update',http(503,'down','model_catalog_unavailable'));

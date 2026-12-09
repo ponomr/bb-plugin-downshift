@@ -11,6 +11,14 @@ patch a runtime or change thread options by hand to imitate it. A message held
 with a Downshift reason is released once the profile applies; BB's Send now runs
 it as requested. Edited-message re-sends and compaction are not intercepted.
 
+Switch only on the user's request with `economy_set`, input `{enabled,
+expectedGeneration, requestId, configurationId}`: the state's `generation` and
+`configurationId`, and a fresh UUID per request (a repeated UUID is not applied
+twice). A stale generation is refused as a conflict; re-read state and ask again.
+OFF restores in the background: `phase: "disabling"` means threads are still
+being restored, `"off"` means done. Held threads and their reasons are listed in
+`pending` and, for an offline host or a model the host does not offer, `unavailable`.
+
 New installs require an explicit main-model and Downshift-model selection from
 BB’s live catalog. No provider or main model is preselected. OFF restores each
 thread’s original profile. Optional auto uses the selected provider's native BB
