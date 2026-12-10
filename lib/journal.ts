@@ -60,10 +60,11 @@ export class Journal {
   thread(threadId: string): ThreadRecord | undefined { return this.records.get(threadId); }
   threads(): [string, ThreadRecord][] { return [...this.records]; }
 
-  setSwitch(input: SwitchInput): Promise<SwitchResult> {
+  /** `repeated` is true when `requestId` was already applied: the stored result comes back and nothing changes. */
+  setSwitch(input: SwitchInput): Promise<{result: SwitchResult; repeated: boolean}> {
     return this.serialize(async () => {
       const seen = this.current.results.find(r => r.requestId === input.requestId);
-      if (seen) return seen;
+      if (seen) return {result: seen, repeated: true};
       if (input.expectedGeneration !== this.current.generation) {
         throw new SwitchConflictError('Downshift changed in another window. Refresh and try again.');
       }
@@ -71,7 +72,7 @@ export class Journal {
       const next = {enabled: input.enabled, generation: result.generation, configurationId: input.configurationId, results: [...this.current.results, result].slice(-keepResults)};
       await this.kv.set(switchKey, next);
       this.current = next;
-      return result;
+      return {result, repeated: false};
     });
   }
 

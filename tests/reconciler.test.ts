@@ -133,3 +133,52 @@ test('release stops timers and ignores later events',async()=>{
  r.release();assert.equal(f.timers.length,0);
  f.queued(f.rows[0]!);await r.idle();assert.equal(f.rows.length,1);
 });
+
+const settle=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
+// Error texts below are the strings BB 0.51.0 sends (server/dist/start-server.js), which lib/reconciler.ts matches by regex.
+test('409 "already being sent" stops the rewrite quietly; the re-hold is rewritten on the next pass (DOWN-3)',async()=>{
+ const f=fakeBb({threadExec:main});const {r}=await setup(f);
+ f.failNext('qupdate',http(409,'Queued message is already being sent'));
+ f.queued(f.add('q1',main));await r.idle();
+ assert.equal(r.reason('thr_1'),undefined);assert.equal(f.timers.length,0);
+ assert.equal(f.rows.length,0);assert.ok(r.rewritten('q1'));
+});
+test('a queue that keeps changing holds the thread with a reason after 6 attempts, then a retry releases it (DOWN-3)',async()=>{
+ const f=fakeBb({threadExec:main});const {r}=await setup(f);
+ const stale=http(409,'Queued message changed since editing began');
+ f.failNext('qupdate',stale,stale,stale,stale,stale,stale);
+ f.queued(f.add('q1',main));await r.idle();
+ assert.equal(f.rows.length,1);assert.equal(f.rows[0]!.model,'main');
+ assert.equal(r.reason('thr_1'),'Downshift could not apply its profile: the queue kept changing');
+ assert.deepEqual(r.issues().pending,[{threadId:'thr_1',reason:'Downshift could not apply its profile: the queue kept changing'}]);
+ assert.equal(f.timers.length,1);await f.runTimers();await r.idle();
+ assert.equal(f.rows.length,0);assert.equal(r.reason('thr_1'),undefined);
+});
+test('a thread of another provider is left alone: no record, no pin, only a recheck (DOWN-3)',async()=>{
+ const f=fakeBb({threadExec:main,provider:'codex'});const {r,journal}=await setup(f);
+ f.queued(f.add('q1',profile));await r.idle();
+ assert.equal(journal.thread('thr_1'),undefined);assert.equal(f.thread.model,'main');
+ assert.ok(f.recheckTimes.length>=1);assert.equal(f.rows.length,0);assert.equal(r.reason('thr_1'),undefined);
+});
+test('a cancelled row is forgotten, so its ID does not stay until release (DOWN-2)',async()=>{
+ const f=fakeBb({threadExec:main});const {r}=await setup(f);
+ f.queued(f.add('q1',main));await r.idle();
+ assert.ok(r.rewritten('q1'));
+ f.emit('message.cancelled',{entry:{id:'q1'}});
+ assert.equal(r.rewritten('q1'),false);
+});
+test('a deleted thread loses its journal record at once (DOWN-2)',async()=>{
+ const f=fakeBb({threadExec:main});const {journal}=await setup(f);
+ await journal.putThread('thr_1',record('awaitingFirstTurn'));
+ f.emit('thread.deleted',{thread:{id:'thr_1'}});await settle();
+ assert.equal(journal.thread('thr_1'),undefined);
+});
+test('the start sweep drops first-turn records of threads deleted while the plugin was off (DOWN-2)',async()=>{
+ const f=fakeBb({threadExec:main});const {r,journal}=await setup(f);
+ await journal.putThread('thr_1',record('awaitingFirstTurn'));
+ await journal.putThread('thr_gone',record('awaitingFirstTurn'));
+ await journal.putThread('thr_gone_pinned',record('pinned'));
+ await r.sweep();
+ assert.deepEqual(journal.threads().map(([id])=>id).sort(),['thr_1','thr_gone_pinned']);
+});

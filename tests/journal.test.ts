@@ -31,7 +31,7 @@ test('a repeated request ID returns the stored result without bumping the genera
  const journal=await Journal.load(kv());
  const first=await journal.setSwitch({enabled:true,expectedGeneration:0,requestId:'req',configurationId:'cfg'});
  const again=await journal.setSwitch({enabled:true,expectedGeneration:0,requestId:'req',configurationId:'cfg'});
- assert.deepEqual(again,first);assert.equal(journal.switch.generation,1);
+ assert.equal(first.repeated,false);assert.equal(again.repeated,true);assert.deepEqual(again.result,first.result);assert.equal(journal.switch.generation,1);
  await assert.rejects(journal.setSwitch({enabled:false,expectedGeneration:0,requestId:'other',configurationId:'cfg'}),(e:any)=>e.code==='execution_policy_conflict');
  assert.equal(journal.switch.generation,1);
 });
