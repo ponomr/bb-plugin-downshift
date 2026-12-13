@@ -1,6 +1,6 @@
 import {useEffect,useState,useRef} from 'react';
 import {useRpc} from '@get-bb/plugin-sdk/app';
-import type {rpcContract} from './server';
+import type {rpcContract} from './lib/contract';
 import type {Catalog,Configuration} from './lib/configuration';
 import {readSetupDraft,saveSetupDraft,setupDraftKey,legacySetupDraftKeys} from './lib/setup-draft';
 

@@ -1,7 +1,7 @@
 import {createPortal} from 'react-dom';
 import {useCallback,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react';
 import {useRpc,useRealtime,useRealtimeConnectionState,useSettings,type PluginAppBuilder} from '@get-bb/plugin-sdk/app';
-import type {rpcContract} from './server';
+import type {rpcContract} from './lib/contract';
 import {downshiftLabel,downshiftStatusText,type DownshiftState} from './lib/state';
 import {downshiftFailure,switchRequest,type DownshiftClientError,type SwitchRequest} from './lib/client';
 import {DownshiftPalette,type PaletteView} from './lib/palette';

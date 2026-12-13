@@ -167,3 +167,7 @@ test('a switch queued during a configuration write rechecks the selection before
  await assert.rejects(switching,/model selection changed/);
  assert.equal(generation(h),0);
 });
+test('the server exports exactly the five existing RPC names',async()=>{
+ const {rpcContract}=await import('../server');
+ assert.deepEqual(Object.keys(rpcContract).sort(),['economy_catalog','economy_configuration','economy_configure','economy_set','economy_state']);
+});
