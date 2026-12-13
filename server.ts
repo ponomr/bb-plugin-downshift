@@ -104,9 +104,9 @@ export default async function plugin(bb:BbPluginApi){
   }));
   return {providers,models,error:models.length?null:'No confirmed models are available on the primary machine.'};
  };
- const checkSelectionId=(id:string)=>{
-  if(!configuration||id!==configurationId(configuration))throw new experimental_PluginRpcRefusal({code:'conflict',message:'The model selection changed. Refresh Downshift before switching.'});
- };
+ function checkSelectionId(selection:Configuration|null,id:string):asserts selection is Configuration{
+  if(!selection||id!==configurationId(selection))throw new experimental_PluginRpcRefusal({code:'conflict',message:'The model selection changed. Refresh Downshift before switching.'});
+ }
  bb.rpc.register(rpcContract,{
   economy_state:()=>({...status(),...(configuration?.autoEnabled&&automatic?{automatic:automatic.view}:{})}),
   economy_configuration:()=>({executionSupported:supported,configuration}),
@@ -133,13 +133,13 @@ export default async function plugin(bb:BbPluginApi){
   economy_set:async input=>{
    // Suppression must finish before entering the mutation queue used by auto ON.
    // A manual OFF therefore remains the final operation even if an auto request was already prepared.
-   checkSelectionId(input.configurationId);
+   checkSelectionId(configuration,input.configurationId);
    const current=automatic;if(!input.enabled)manualOffPending++;
    try{
    let suppressionSaved=true;
    if(!input.enabled&&current)try{await current.suppress(latestQuota);}catch{suppressionSaved=false;if(automatic===current)current.pauseForManualRecovery();}
    return await serialize(async()=>{
-    checkSelectionId(input.configurationId);
+    checkSelectionId(configuration,input.configurationId);
     const {configurationId:_selectionId,...operation}=input;const next=await set(operation);
     if(!input.enabled&&!suppressionSaved&&current&&automatic===current&&!await current.hasDurableOffPause(next)){
      publish();throw new experimental_PluginRpcRefusal({code:'conflict',message:'Downshift is off, but its automatic pause could not be saved or confirmed. Auto is paused for this load. Retry manual OFF after storage recovers before reloading.'});
