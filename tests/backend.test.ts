@@ -151,3 +151,19 @@ test('each catalog request has its own cancellation signal',async()=>{
  assert.ok(signals[0] instanceof AbortSignal);
  assert.notEqual(signals[0],signals[1]);
 });
+test('a switch queued during a configuration write rechecks the selection before mutation',async()=>{
+ const h=host();await plugin(h.bb);
+ let start!:()=>void,release!:()=>void;
+ const started=new Promise<void>(resolve=>{start=resolve;}),finish=new Promise<void>(resolve=>{release=resolve;});
+ const save=h.kv.set;
+ h.kv.set=async(key,value)=>{
+  if(key==='configuration-v1'){start();await finish;}
+  return save(key,value);
+ };
+ const changing=h.handlers.economy_configure!({...config,profile:{...config.profile,model:'another-small-model'}});
+ await started;
+ const switching=h.handlers.economy_set!(operation());
+ release();await changing;
+ await assert.rejects(switching,/model selection changed/);
+ assert.equal(generation(h),0);
+});
