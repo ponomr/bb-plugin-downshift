@@ -134,3 +134,10 @@ test('a missing queue method is reported by the running plugin',async()=>{
  await plugin(h.bb);
  assert.equal(h.handlers.economy_state!().error,unsupportedMessage(['sdk.threads.queuedMessages.update']));
 });
+test('the persisted selection wins over unrelated configuration versions',async()=>{
+ const h=host(null);
+ h.storage.set('configuration-v1',config);
+ h.storage.set('configuration-v2',{...config,primaryModel:'unknown'});
+ await plugin(h.bb);
+ assert.deepEqual(h.handlers.economy_configuration!().configuration,config);
+});
