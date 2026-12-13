@@ -102,3 +102,11 @@ this refactor.
 | tests/stock-controller.test.ts | Offline stock-controller checks | @get-bb/plugin-sdk/testing, lib/configuration.ts, lib/dispatch-decision.ts, lib/journal.ts, lib/stock-controller.ts, node:assert/strict, node:test, tests/fake-bb.ts |
 | tests/universal-sdk.test.ts | Offline universal-sdk checks | @get-bb/plugin-sdk/testing, lib/configuration.ts, lib/journal.ts, lib/policy-id.ts, node:assert/strict, node:test, server.ts |
 | tests/view-store.test.ts | Offline view-store checks | lib/palette.ts, lib/state.ts, lib/view-store.ts, node:assert/strict, node:test |
+
+## Review against e9dd17f
+
+The RPC declaration block is byte-identical to the original. The server retains
+its named export and default entry. The UI now imports types from lib/contract.
+Both selection checks remain in place, including the one after queuing. Each read
+gets a fresh signal. Storage names and legacy fallback order are unchanged.
+The final npm run check passed. No release or dependency change is included.
