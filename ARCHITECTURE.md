@@ -6,8 +6,11 @@ flowchart LR
   Control --> Setup
   Control --> ViewStore
   Control --> Palette
-  Control -. types .-> Server
-  Setup -. types .-> Server
+  Control -. types .-> Contract
+  Setup -. types .-> Contract
+  Server --> Contract
+  Contract --> Configuration
+  Contract --> State
   Server --> StockController
   Server --> Automatic
   Server --> QuotaSource
@@ -53,17 +56,19 @@ this refactor.
 | Use matching storage keys for selection and automatic state | 138 | 3252 | 1 | 0 |
 | Compose fresh quota cancellation signals in one place | 139 | 3252 | 1 | 0 |
 | Check the current selection on both sides of the queue | 140 | 3252 | 1 | 0 |
+| Move the existing RPC contract out of the server entry | 141 | 3252 | 1 | 0 |
 
 ## Modules
 
 | Module | Responsibility | Direct imports including types |
 |---|---|---|
 | app.tsx | Register UI | @get-bb/plugin-sdk/app, control.tsx |
-| control.tsx | Header and sidebar interactions | @get-bb/plugin-sdk/app, downshift.css, lib/client.ts, lib/downshift-switch.tsx, lib/header-dock.ts, lib/palette.ts, lib/state.ts, lib/view-store.ts, react, react-dom, server.ts, setup.tsx |
+| control.tsx | Header and sidebar interactions | @get-bb/plugin-sdk/app, downshift.css, lib/client.ts, lib/contract.ts, lib/downshift-switch.tsx, lib/header-dock.ts, lib/palette.ts, lib/state.ts, lib/view-store.ts, react, react-dom, setup.tsx |
 | downshift.css | Plugin styles | None |
 | lib/automatic.ts | Automatic mode and recovery | lib/quota-snapshot.ts, node:crypto, zod |
 | lib/client.ts | Retry identity and client errors | @get-bb/plugin-sdk/app |
 | lib/configuration.ts | Profiles and selection validation | zod |
+| lib/contract.ts | RPC schemas | @get-bb/plugin-sdk, lib/configuration.ts, lib/state.ts, zod |
 | lib/dispatch-decision.ts | Dispatch decisions and hook | @get-bb/plugin-sdk, lib/configuration.ts, lib/journal.ts |
 | lib/downshift-switch.tsx | Accessible toggle and glyphs | react |
 | lib/header-dock.ts | DOM placement | None |
@@ -79,8 +84,8 @@ this refactor.
 | lib/stock-capability.ts | Host feature probe | @get-bb/plugin-sdk |
 | lib/stock-controller.ts | Manual switching and reconciliation | lib/configuration.ts, lib/dispatch-decision.ts, lib/journal.ts, lib/policy-id.ts, lib/reconciler.ts, lib/state.ts |
 | lib/view-store.ts | Sidebar snapshot | lib/client.ts, lib/palette.ts, lib/state.ts |
-| server.ts | RPC registration and plugin lifecycle | @get-bb/plugin-sdk, lib/automatic.ts, lib/configuration.ts, lib/dispatch-decision.ts, lib/journal.ts, lib/policy-id.ts, lib/quota-source.ts, lib/state.ts, lib/stock-capability.ts, lib/stock-controller.ts, zod |
-| setup.tsx | Catalog and model settings | @get-bb/plugin-sdk/app, lib/configuration.ts, lib/setup-draft.ts, react, server.ts |
+| server.ts | RPC registration and plugin lifecycle | @get-bb/plugin-sdk, lib/automatic.ts, lib/configuration.ts, lib/contract.ts, lib/dispatch-decision.ts, lib/journal.ts, lib/policy-id.ts, lib/quota-source.ts, lib/state.ts, lib/stock-capability.ts, lib/stock-controller.ts |
+| setup.tsx | Catalog and model settings | @get-bb/plugin-sdk/app, lib/configuration.ts, lib/contract.ts, lib/setup-draft.ts, react |
 | tests/automatic.test.ts | Offline automatic checks | lib/automatic.ts, lib/quota.ts, node:assert/strict, node:test |
 | tests/backend.test.ts | Offline backend checks | @get-bb/plugin-sdk, @get-bb/plugin-sdk/testing, lib/configuration.ts, lib/journal.ts, lib/policy-id.ts, lib/stock-capability.ts, node:assert/strict, node:fs/promises, node:test, server.ts |
 | tests/client.test.ts | Offline client checks | lib/client.ts, node:assert/strict, node:test |
@@ -97,3 +102,11 @@ this refactor.
 | tests/stock-controller.test.ts | Offline stock-controller checks | @get-bb/plugin-sdk/testing, lib/configuration.ts, lib/dispatch-decision.ts, lib/journal.ts, lib/stock-controller.ts, node:assert/strict, node:test, tests/fake-bb.ts |
 | tests/universal-sdk.test.ts | Offline universal-sdk checks | @get-bb/plugin-sdk/testing, lib/configuration.ts, lib/journal.ts, lib/policy-id.ts, node:assert/strict, node:test, server.ts |
 | tests/view-store.test.ts | Offline view-store checks | lib/palette.ts, lib/state.ts, lib/view-store.ts, node:assert/strict, node:test |
+
+## Review against e9dd17f
+
+The RPC declaration block is byte-identical to the original. The server retains
+its named export and default entry. The UI now imports types from lib/contract.
+Both selection checks remain in place, including the one after queuing. Each read
+gets a fresh signal. Storage names and legacy fallback order are unchanged.
+The final npm run check passed. No release or dependency change is included.

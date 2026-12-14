@@ -1,26 +1,19 @@
-import {defineRpcContract, experimental_PluginRpcRefusal, type BbPluginApi} from '@get-bb/plugin-sdk';
-import {z} from 'zod';
+import {experimental_PluginRpcRefusal, type BbPluginApi} from '@get-bb/plugin-sdk';
+import {rpcContract} from './lib/contract';
 import {AutomaticDownshift, type AutomaticRecord, type QuotaSnapshot, type ModeOperation} from './lib/automatic';
 import {registerDispatchHook} from './lib/dispatch-decision';
 import {Journal, SwitchConflictError} from './lib/journal';
 import {StockController,startingSnapshot} from './lib/stock-controller';
 import {readNativeQuota} from './lib/quota-source';
 import {missingStockApis,unsupportedMessage} from './lib/stock-capability';
-import {downshiftStateSchema, downshiftSetSchema, unavailableDownshift, type DownshiftState} from './lib/state';
-import {catalogSchema,configurationSchema,checkSelection,type Catalog,type Configuration} from './lib/configuration';
+import {downshiftStateSchema, unavailableDownshift, type DownshiftState} from './lib/state';
+import {configurationSchema,checkSelection,type Catalog,type Configuration} from './lib/configuration';
 import {configurationId} from './lib/policy-id';
 
 const readTimeoutMs=12_000;
 const configurationKey='configuration-v1';
 const manualCheckpointId='journal-v1';
-const setupSchema=z.object({executionSupported:z.boolean(),configuration:configurationSchema.nullable()});
-export const rpcContract=defineRpcContract({
- economy_state:{input:z.null(),output:downshiftStateSchema},
- economy_set:{input:downshiftSetSchema,output:downshiftStateSchema},
- economy_configuration:{input:z.null(),output:setupSchema},
- economy_catalog:{input:z.object({providerId:z.string().max(64).nullable()}),output:catalogSchema},
- economy_configure:{input:configurationSchema,output:setupSchema},
-});
+export {rpcContract};
 
 export default async function plugin(bb:BbPluginApi){
  // Read by the app; BB renders the toggle on the plugin's settings page.
