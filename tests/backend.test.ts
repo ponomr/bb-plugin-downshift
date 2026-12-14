@@ -23,18 +23,23 @@ function host(initial:Configuration|null=config,stock:any=stockApis(),storage=ne
 }
 const operation=(configuration:Configuration=config)=>({enabled:true,expectedGeneration:0,requestId:'5072ce12-1ad6-4b1d-942c-e106ee17747a',configurationId:configurationId(configuration)});
 const generation=(h:ReturnType<typeof host>)=>(h.storage.get(switchKey) as {generation:number}|undefined)?.generation??0;
+function missingApiCases(){
+ const full=stockApis();
+ return [
+  {stock:{...full,experimental_hooks:undefined},expected:['experimental_hooks.on','experimental_hooks.recheck']},
+  {stock:{...full,threads:{...full.threads,queuedMessages:{list:fn,setGroupBoundary:fn}}},expected:['sdk.threads.queuedMessages.update']},
+  {stock:{...full,threads:{...full.threads,queuedMessages:{list:fn,update:fn}}},expected:['sdk.threads.queuedMessages.setGroupBoundary']},
+ ];
+}
 test('stock capability probe names each missing API',()=>{
  const full=stockApis(),probe=(b:any)=>missingStockApis({experimental_hooks:b.experimental_hooks,events:b.events,sdk:{threads:b.threads}} as unknown as BbPluginApi);
  assert.deepEqual(probe(full),[]);
- assert.deepEqual(probe({...full,experimental_hooks:undefined}),['experimental_hooks.on','experimental_hooks.recheck']);
- assert.deepEqual(probe({...full,threads:{...full.threads,queuedMessages:{list:fn,setGroupBoundary:fn}}}),['sdk.threads.queuedMessages.update']);
- assert.deepEqual(probe({...full,threads:{...full.threads,queuedMessages:{list:fn,update:fn}}}),['sdk.threads.queuedMessages.setGroupBoundary']);
+ for(const {stock,expected} of missingApiCases())assert.deepEqual(probe(stock),expected);
  assert.deepEqual(probe({...full,threads:{...full.threads,defaultExecutionOptions:undefined}}),['sdk.threads.defaultExecutionOptions']);
  assert.match(unsupportedMessage(['experimental_hooks.on']),/^Downshift requires BB 0\.51\.0 or newer/);
 });
 test('older BB without the stock APIs shows the unsupported state and refuses the switch',async()=>{
- const full=stockApis();
- for(const stock of [{...full,experimental_hooks:undefined},{...full,threads:{...full.threads,queuedMessages:{list:fn,setGroupBoundary:fn}}},{...full,threads:{...full.threads,queuedMessages:{list:fn,update:fn}}}]){
+ for(const {stock} of missingApiCases()){
   const h=host(config,stock);await plugin(h.bb);
   const state=h.handlers.economy_state!();assert.equal(state.available,false);assert.match(state.error,/requires BB 0\.51\.0 or newer/);
   assert.equal(h.notices.length,1);assert.match(h.notices[0]!,/requires BB 0\.51\.0 or newer/);
@@ -123,3 +128,9 @@ test('manual OFF still restores profiles when the suppression record cannot be s
  }
 });
 test('package uses public SDK imports only',async()=>{const result=await experimental_scanPublicSdkOnly(process.cwd(),{allow:[/^react$/, /^react-dom(?:\/server)?$/]});assert.deepEqual(result.violations,[]);assert.deepEqual(result.privateDependencies,[]);});
+test('a missing queue method is reported by the running plugin',async()=>{
+ const stock=stockApis();
+ const h=host(config,{...stock,threads:{...stock.threads,queuedMessages:{...stock.threads.queuedMessages,update:null}}});
+ await plugin(h.bb);
+ assert.equal(h.handlers.economy_state!().error,unsupportedMessage(['sdk.threads.queuedMessages.update']));
+});
