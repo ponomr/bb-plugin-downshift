@@ -10,6 +10,7 @@ import {downshiftStateSchema, downshiftSetSchema, unavailableDownshift, type Dow
 import {catalogSchema,configurationSchema,checkSelection,type Catalog,type Configuration} from './lib/configuration';
 import {configurationId} from './lib/policy-id';
 
+const configurationKey='configuration-v1';
 const manualCheckpointId='journal-v1';
 const setupSchema=z.object({executionSupported:z.boolean(),configuration:configurationSchema.nullable()});
 export const rpcContract=defineRpcContract({
@@ -31,7 +32,7 @@ export default async function plugin(bb:BbPluginApi){
  let journalError:string|null=null;
  // One handler for the plugin's lifetime; it reads whichever controller is current (KTD2).
  if(!unsupported)registerDispatchHook(bb,()=>disposed?null:controller?.snapshot()??(configuration&&!journal?startingSnapshot(configuration,journalError):null));
- const parsed=configurationSchema.safeParse(await bb.storage.kv.get<unknown>('configuration-v1'));
+ const parsed=configurationSchema.safeParse(await bb.storage.kv.get<unknown>(configurationKey));
  configuration=parsed.success?parsed.data:null;
  const loadJournal=async()=>{
   try{journal=await Journal.load(bb.storage.kv);journalError=null;return true;}
@@ -57,12 +58,13 @@ export default async function plugin(bb:BbPluginApi){
  const register=()=>{
   if(!journal||!configuration||disposed)return;
   const config=configuration;
+  const automaticKey=`automatic-v2:${config.providerId}`;
   try{
    const handle=new StockController({bb,journal,configuration:config});controller=handle;
    unsubscribe=handle.subscribe(publish);handle.start();
    automatic=new AutomaticDownshift({
-    load:async()=>(await bb.storage.kv.get<AutomaticRecord>(`automatic-v2:${config.providerId}`))??(await bb.storage.kv.get<unknown>(`automatic-v1:${config.providerId}`))??null,
-    save:value=>bb.storage.kv.set(`automatic-v2:${config.providerId}`,value),
+    load:async()=>(await bb.storage.kv.get<AutomaticRecord>(automaticKey))??(await bb.storage.kv.get<unknown>(`automatic-v1:${config.providerId}`))??null,
+    save:value=>bb.storage.kv.set(automaticKey,value),
     // The journal's switch generation is global across selections, so the checkpoint has one fixed key.
     manualCheckpoint:{policyId:manualCheckpointId,load:()=>bb.storage.kv.get<unknown>(`automatic-manual-v1:${manualCheckpointId}`),save:value=>bb.storage.kv.set(`automatic-manual-v1:${manualCheckpointId}`,value)},
     mode:status,set:input=>{if(disposed||reconfiguring||manualOffPending>0||!quotaSignal||quotaSignal.aborted||configuration!==config)throw Error('Configuration changed');return set(input);},
@@ -115,7 +117,7 @@ export default async function plugin(bb:BbPluginApi){
     if(controller&&status().phase!=='off')throw new experimental_PluginRpcRefusal({code:'conflict',message:'Turn Downshift off and wait for restoration before changing models.'});
     reconfiguring=true;readingAbort.abort();readingAbort=new AbortController();
     try{
-     await bb.storage.kv.set('configuration-v1',input);
+     await bb.storage.kv.set(configurationKey,input);
      automatic?.dispose();await automatic?.settled();
      release();configuration=input;register();publish();
      if(supported&&!controller)throw new experimental_PluginRpcRefusal({code:'conflict',message:`Model selection saved, but Downshift could not activate it. ${configurationError}`});
