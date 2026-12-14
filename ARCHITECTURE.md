@@ -51,6 +51,7 @@ this refactor.
 | e9dd17f | 136 | 3252 | 1 | 0 |
 | Share missing API cases between probe and integration tests | 137 | 3252 | 1 | 0 |
 | Use matching storage keys for selection and automatic state | 138 | 3252 | 1 | 0 |
+| Compose fresh quota cancellation signals in one place | 139 | 3252 | 1 | 0 |
 
 ## Modules
 

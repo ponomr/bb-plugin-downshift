@@ -10,6 +10,7 @@ import {downshiftStateSchema, downshiftSetSchema, unavailableDownshift, type Dow
 import {catalogSchema,configurationSchema,checkSelection,type Catalog,type Configuration} from './lib/configuration';
 import {configurationId} from './lib/policy-id';
 
+const readTimeoutMs=12_000;
 const configurationKey='configuration-v1';
 const manualCheckpointId='journal-v1';
 const setupSchema=z.object({executionSupported:z.boolean(),configuration:configurationSchema.nullable()});
@@ -55,6 +56,7 @@ export default async function plugin(bb:BbPluginApi){
   catch(error){if(error instanceof SwitchConflictError)throw new experimental_PluginRpcRefusal({code:'conflict',message:error.message});throw error;}
  };
  const release=()=>{epoch++;readingAbort.abort();readingAbort=new AbortController();automatic?.dispose();automatic=null;unsubscribe();unsubscribe=()=>{};controller?.release();controller=null;latestQuota=null;};
+ const quotaReadSignal=(signal:AbortSignal)=>AbortSignal.any([signal,readingAbort.signal,AbortSignal.timeout(readTimeoutMs)]);
  const register=()=>{
   if(!journal||!configuration||disposed)return;
   const config=configuration;
@@ -69,7 +71,7 @@ export default async function plugin(bb:BbPluginApi){
     manualCheckpoint:{policyId:manualCheckpointId,load:()=>bb.storage.kv.get<unknown>(`automatic-manual-v1:${manualCheckpointId}`),save:value=>bb.storage.kv.set(`automatic-manual-v1:${manualCheckpointId}`,value)},
     mode:status,set:input=>{if(disposed||reconfiguring||manualOffPending>0||!quotaSignal||quotaSignal.aborted||configuration!==config)throw Error('Configuration changed');return set(input);},
     providerId:config.providerId,primaryModel:config.primaryModel,policyId:configurationId(config),
-    confirm:async()=>{if(!quotaSignal||disposed||reconfiguring||configuration!==config)return null;const read=await readNativeQuota(bb.sdk,config,AbortSignal.any([quotaSignal,readingAbort.signal,AbortSignal.timeout(12_000)]));return read.quota;},
+    confirm:async()=>{if(!quotaSignal||disposed||reconfiguring||configuration!==config)return null;const read=await readNativeQuota(bb.sdk,config,quotaReadSignal(quotaSignal));return read.quota;},
    });
   }catch(error){configurationError=`Downshift could not start: ${error instanceof Error?error.message.slice(0,500):'unknown error'}`;release();}
  };
@@ -88,7 +90,7 @@ export default async function plugin(bb:BbPluginApi){
  })();
  bb.onDispose(async()=>{disposed=true;const previous=automatic;release();await previous?.settled();});
  const catalog=async(providerId:string|null):Promise<Catalog>=>{
-  const signal=AbortSignal.timeout(12_000);
+  const signal=AbortSignal.timeout(readTimeoutMs);
   const providers=(await bb.sdk.providers.list({signal})).filter(p=>p.available).map(p=>({id:p.id,label:p.displayName,usageSupported:p.maintenance.usage}));
   if(!providerId)return {providers,models:[],error:null};
   if(!providers.some(p=>p.id===providerId))return {providers,models:[],error:'This provider is unavailable.'};
@@ -152,7 +154,7 @@ export default async function plugin(bb:BbPluginApi){
     const config=configuration,observer=automatic,version=epoch;
     // A paused observer keeps its warning; quota polling must not replace it.
     if(config?.autoEnabled&&observer&&!observer.requiresManualRecovery){
-     const {quota,issue}=await readNativeQuota(bb.sdk,config,AbortSignal.any([signal,readingAbort.signal,AbortSignal.timeout(12_000)]));
+     const {quota,issue}=await readNativeQuota(bb.sdk,config,quotaReadSignal(signal));
      if(signal.aborted||disposed)return;
      if(version===epoch&&configuration===config&&!reconfiguring){latestQuota=quota;await observer.observe(quota);if(!quota&&issue&&!observer.requiresManualRecovery)observer.view={status:'stale',message:issue};publish();}
     }

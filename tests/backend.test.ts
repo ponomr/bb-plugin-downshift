@@ -141,3 +141,13 @@ test('the persisted selection wins over unrelated configuration versions',async(
  await plugin(h.bb);
  assert.deepEqual(h.handlers.economy_configuration!().configuration,config);
 });
+test('each catalog request has its own cancellation signal',async()=>{
+ const h=host(),signals:AbortSignal[]=[];
+ const providers=h.bb.sdk.providers,original=providers.list;
+ providers.list=async input=>{signals.push(input!.signal!);return original(input);};
+ await plugin(h.bb);
+ await h.handlers.economy_catalog!({providerId:null});
+ await h.handlers.economy_catalog!({providerId:null});
+ assert.ok(signals[0] instanceof AbortSignal);
+ assert.notEqual(signals[0],signals[1]);
+});
